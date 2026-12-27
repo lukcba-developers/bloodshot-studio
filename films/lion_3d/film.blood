@@ -355,12 +355,73 @@ priv fn acacia(mut g: bloodshot.Geometry3D) -> Tree fails { bloodshot.Error } {
     Tree { wood: g.add(move mesh), leaves: g.groom(move groom)? }
 }
 
+// ── Acting ─────────────────────────────────────────────────────────────────────
+
+priv const EYE: bloodshot.V3 = bloodshot.V3 { x: 0.31, y: 2.66, z: 0.81 }
+
+/// What the lion does at `t` seconds: he breathes, follows a firefly, then perks up at the viewer.
+@derive(Copy)
+priv struct Pose {
+    yaw: f32, nod: f32, tilt: f32
+    look_x: f32, look_y: f32
+    /// 0 with the eyes open, 1 with them shut.
+    lids: f32
+    /// Height gained by stretching. Negative when he crouches.
+    stretch: f32
+}
+
+priv fn blink(t: f32, at: f32) -> f32 {
+    soft(at, at + 0.07, t) * (1.0 - soft(at + 0.1, at + 0.24, t))
+}
+
+priv fn pose_at(t: f32) -> Pose {
+    // The eyes arrive before the head, both when he looks away and when he comes back.
+    let glance = soft(0.75, 0.88, t) * (1.0 - soft(2.35, 2.47, t))
+    let turned = soft(0.85, 1.35, t) * (1.0 - soft(2.42, 2.85, t))
+    let glad = soft(2.7, 3.05, t)
+    let u = std.num.max<f32>(t - 2.6, 0.0)
+    let hop = -0.07 * std.f32.sin(u * 12.0) * std.f32.exp(-3.2 * u)
+    Pose {
+        yaw: 0.06 + 0.04 * std.f32.sin(t * 1.1) + 0.36 * turned
+        nod: 0.03 - 0.12 * turned - 0.05 * glad
+        tilt: -0.05 + 0.03 * turned + 0.17 * glad
+        look_x: 0.34 * glance, look_y: 0.14 * glance
+        lids: std.num.max<f32>(blink(t, 0.7), blink(t, 2.38))
+        stretch: 0.011 * std.f32.sin(t * 2.6) + hop
+    }
+}
+
+/// The body stands on y = 0 and keeps its volume when it stretches.
+priv fn body_at(t: f32) -> bloodshot.Transform3D {
+    let q = pose_at(t).stretch
+    bloodshot.Transform3D {}.scaled(1.0 - 0.5 * q, 1.0 + q, 1.0 - 0.5 * q)
+}
+
+/// The head turns around the neck, which rides on the body.
+priv fn head_at(t: f32) -> bloodshot.Transform3D {
+    let pose = pose_at(t)
+    let turn = bloodshot.Transform3D {}.yaw(pose.yaw).pitch(pose.nod).rotated_about(v(0.0, 0.0, 1.0), pose.tilt)
+    bloodshot.Transform3D { origin: body_at(t).point(NECK).sub(turn.vector(NECK)), ..turn }
+}
+
+/// A breeze: leans whatever grows from y = 0 without moving its roots.
+priv fn breeze(at: bloodshot.Transform3D, t: f32, amount: f32) -> bloodshot.Transform3D {
+    let lean = amount * (std.f32.sin(t * 1.7) + 0.4 * std.f32.sin(t * 4.1 + 1.0))
+    bloodshot.Transform3D { y: at.y.add(v(lean, 0.0, 0.0)), ..at }
+}
+
+priv fn firefly(t: f32) -> bloodshot.V3 {
+    let near = soft(0.1, 1.5, t)
+    let away = soft(2.1, 3.6, t)
+    v(3.3 - 1.55 * near + 1.5 * away, 3.0 + 0.22 * near + 0.7 * away + 0.09 * std.f32.sin(t * 6.0), 2.4 + 0.12 * std.f32.cos(t * 4.0))
+}
+
 // ── Picture ────────────────────────────────────────────────────────────────────
 
 @derive(Copy)
 priv struct Set {
     body: bloodshot.MeshId, head: bloodshot.MeshId, eye: bloodshot.MeshId, lid: bloodshot.MeshId
-    nose: bloodshot.MeshId, line: bloodshot.MeshId
+    nose: bloodshot.MeshId, line: bloodshot.MeshId, lash: bloodshot.MeshId
     mane_front: bloodshot.MeshId, mane_back: bloodshot.MeshId, tuft: bloodshot.MeshId
     head_gold: bloodshot.MeshId, head_cream: bloodshot.MeshId, body_gold: bloodshot.MeshId, body_cream: bloodshot.MeshId
     sky: bloodshot.Map3D
@@ -381,13 +442,13 @@ priv fn pigment(albedo: bloodshot.V3, glow: f32) -> bloodshot.Material3D {
 
 priv fn expose(set: Set, mut s: bloodshot.Scene3D, t: f32, shutter: f32) {
     let push = 0.5 - 0.5 * std.f32.cos(std.f32.PI * ui.clamp01(t / 4.0))
-    let eye = v(1.7 - 1.3 * push, 1.5 + 0.2 * push, 14.2 - 1.7 * push)
-    let aim = v(-0.42 + 0.12 * push, 1.93 + 0.06 * push, 0.0)
+    let eye = v(1.1 - 0.8 * push, 1.5 + 0.15 * push, 14.2 - 0.9 * push)
+    let aim = v(-0.42 + 0.12 * push, 1.9, 0.0)
     let forward = aim.sub(eye).unit()
     let focus = v(0.0, 2.6, 1.0).sub(eye).dot(forward)
     let lens = bloodshot.Camera3D.photograph(eye, aim, focus, 0.06, 0.1875, 1.4)
     s.begin_shutter(lens, lens, bloodshot.Trace3D {
-        spp: 48u32, bounces: 6u32, denoise_passes: 3u32, coverage_filter: 0.6, exposure: 1.0
+        spp: 16u32, bounces: 6u32, denoise_passes: 3u32, coverage_filter: 0.6, exposure: 1.0
         hdri: bloodshot.Environment3D { image: set.sky, linear_filter: true, strength: 1.0 }
         air: bloodshot.Air3D { sigma_s: 0.0009, g: 0.66, distance: 34.0, steps: 24u32, variation: 0.5, frequency: 0.35, time_s: t }
     })
@@ -396,17 +457,22 @@ priv fn expose(set: Set, mut s: bloodshot.Scene3D, t: f32, shutter: f32) {
         albedo: v(1.0, 1.0, 1.0), roughness: 0.72, diffuse_roughness: 0.4
         fuzz_weight: 0.45, fuzz_roughness: 0.45, fuzz_color: v(1.0, 0.86, 0.62)
     }
-    s.instance(set.body, still, plush)
-
-    let turn = still.yaw(0.1 + 0.1 * std.f32.sin(t * 1.1)).rotated_about(v(0.0, 0.0, 1.0), -0.07)
-    let head = bloodshot.Transform3D { origin: NECK.sub(turn.vector(NECK)), ..turn }
+    let pose = pose_at(t)
+    let torso = body_at(t)
+    let head = head_at(t)
+    s.instance(set.body, torso, plush)
     s.instance(set.head, head, plush)
     let wet = bloodshot.Material3D { albedo: v(1.0, 1.0, 1.0), roughness: 0.3, clearcoat: 1.0, coat_roughness: 0.075 }
     for side in [-1.0f32, 1.0f32] {
-        let gaze = v(0.09 - side * 0.05, -0.02, 1.0)
-        s.instance(set.eye, head.compose(looking(gaze, v(side * 0.31, 2.66, 0.81), 0.25)), wet)
+        let socket = v(side * EYE.x, EYE.y, EYE.z)
+        let gaze = v(0.09 - side * 0.05 + pose.look_x, -0.02 + pose.look_y, 1.0)
+        s.instance(set.eye, head.compose(looking(gaze, socket, 0.25)), wet)
+        // Open, the lid faces up and back into the skull; it rolls forward to shut.
+        let roll = -2.41 + 1.75 * pose.lids
+        let lid = bloodshot.Transform3D.at(socket).rotated_about(v(1.0, 0.0, 0.0), roll)
+        s.instance(set.lid, head.compose(lid), bloodshot.Material3D { albedo: bloodshot.V3.srgb(186u8, 104u8, 42u8), roughness: 0.8, fuzz_weight: 0.3 })
+        s.instance(set.lash, head.compose(lid), bloodshot.Material3D { albedo: bloodshot.V3.srgb(58u8, 24u8, 18u8), roughness: 0.7 })
     }
-    s.instance(set.lid, head, bloodshot.Material3D { albedo: bloodshot.V3.srgb(216u8, 134u8, 52u8), roughness: 0.7, fuzz_weight: 0.3 })
     s.instance(set.nose, head, bloodshot.Material3D { albedo: bloodshot.V3.srgb(96u8, 38u8, 38u8), roughness: 0.42, clearcoat: 0.6, coat_roughness: 0.25 })
     s.instance(set.line, head, bloodshot.Material3D { albedo: bloodshot.V3.srgb(84u8, 34u8, 28u8), roughness: 0.6 })
 
@@ -414,16 +480,19 @@ priv fn expose(set: Set, mut s: bloodshot.Scene3D, t: f32, shutter: f32) {
     // suits the backlit locks. Everything lit from the front is pigment.
     let gold = pigment(bloodshot.V3.srgb(226u8, 142u8, 58u8), 0.1)
     let cream = pigment(bloodshot.V3.srgb(250u8, 222u8, 176u8), 0.1)
-    s.instance(set.body_gold, still, gold)
-    s.instance(set.body_cream, still, cream)
+    s.instance(set.body_gold, torso, gold)
+    s.instance(set.body_cream, torso, cream)
     s.instance(set.head_gold, head, gold)
     s.instance(set.head_cream, head, cream)
-    s.instance(set.mane_front, head, pigment(bloodshot.V3.srgb(170u8, 76u8, 26u8), 0.25))
+    // The mane trails behind the head, the back rings more than the front ones.
+    s.instance(set.mane_front, head_at(t - 0.05), pigment(bloodshot.V3.srgb(170u8, 76u8, 26u8), 0.25))
     let dark = bloodshot.Material3D { fiber: true, albedo: bloodshot.V3.srgb(112u8, 48u8, 22u8), roughness: 0.32 }
-    s.instance(set.mane_back, head, dark)
-    s.instance(set.tuft, still, dark)
+    s.instance(set.mane_back, head_at(t - 0.11), dark)
+    let root = v(1.6, 1.02, -0.62)
+    let flick = still.rotated_about(v(0.0, 0.0, 1.0), 0.3 * std.f32.sin(t * 3.4))
+    s.instance(set.tuft, torso.compose(bloodshot.Transform3D { origin: root.sub(flick.vector(root)), ..flick }), dark)
 
-    s.instance(set.grass, still, pigment(bloodshot.V3.srgb(178u8, 118u8, 44u8), 0.45))
+    s.instance(set.grass, breeze(still, t, 0.07), pigment(bloodshot.V3.srgb(178u8, 118u8, 44u8), 0.45))
     s.instance(set.ground, bloodshot.Transform3D.at(v(0.0, -0.1, 0.0)), bloodshot.Material3D { albedo: bloodshot.V3.srgb(150u8, 98u8, 46u8), roughness: 0.95 })
     let bark = bloodshot.Material3D { albedo: bloodshot.V3.srgb(74u8, 62u8, 34u8), roughness: 0.9 }
     let leaf = pigment(bloodshot.V3.srgb(98u8, 108u8, 40u8), 0.45)
@@ -434,7 +503,7 @@ priv fn expose(set: Set, mut s: bloodshot.Scene3D, t: f32, shutter: f32) {
     ]
     for at in trees {
         s.instance(set.wood, at, bark)
-        s.instance(set.leaves, at, leaf)
+        s.instance(set.leaves, breeze(at, t * 0.6, 0.008), leaf)
     }
 
     // Dust in the light. Out of focus it turns into soft discs.
@@ -446,6 +515,11 @@ priv fn expose(set: Set, mut s: bloodshot.Scene3D, t: f32, shutter: f32) {
         dust.push(v(-3.4 + 6.8 * hash(k) + sway, 0.2 + rise - 4.0 * std.f32.floor(rise / 4.0), -4.5 + 8.0 * hash(k + 8.0)), 0.003 + 0.005 * hash(k + 6.0))
     }
     s.sphere_cloud(dust, still, bloodshot.Material3D { albedo: v(0.0, 0.0, 0.0), emission: v(7.0, 3.6, 1.2) })
+
+    let spark = bloodshot.SphereCloud3D {}
+    spark.push(firefly(t), 0.034)
+    let pulse = 1.0 + 0.35 * std.f32.sin(t * 9.0)
+    s.sphere_cloud(spark, still, bloodshot.Material3D { albedo: v(0.0, 0.0, 0.0), emission: v(9.0, 10.0, 1.4).mul(pulse) })
 
     // The sun rims the mane from behind; a large soft card opens up the face.
     s.directional(set.card, v(0.36, -0.3, 1.0).unit(), 1.0, v(17.0, 8.2, 2.7))
@@ -493,15 +567,22 @@ priv fn film() -> bloodshot.Scene<Set> fails { bloodshot.Error } {
     }
     let line = bloodshot.sdf_mesh(mouth.view_of(), bloodshot.SdfGrid3D { min: v(-0.5, 2.0, 0.7), max: v(0.5, 2.5, 1.4), nx: 160, ny: 80, nz: 112 })?
 
-    // Upper lids and brows.
-    let lids: Vec<bloodshot.SdfOp3D> = []
-    for s in [-1.0f32, 1.0f32] {
-        lids.push(.Sphere { center: v(s * 0.31, 2.66, 0.81), radius: 0.268 })
-        lids.push(.Plane { point: v(s * 0.31, 2.86, 0.81), normal: v(-s * 0.03, -1.0, 0.12).unit() })
-        lids.push(.SmoothIntersect { k: 0.02 })
-        if s > 0.0 { lids.push(.Union) }
+    // One lid serves both eyes: half a shell around the eyeball, closed towards +z.
+    let half: Vec<bloodshot.SdfOp3D> = [
+        .Sphere { center: v(0.0, 0.0, 0.0), radius: 0.268 }
+        .Plane { point: v(0.0, 0.0, 0.0), normal: v(0.0, 0.0, -1.0) }
+        .SmoothIntersect { k: 0.02 }
+    ]
+    let lid = bloodshot.sdf_mesh(half.view_of(), bloodshot.SdfGrid3D { min: v(-0.3, -0.3, -0.06), max: v(0.3, 0.3, 0.3), nx: 72, ny: 72, nz: 44 })?
+
+    // The lashes follow the lower half of the lid's rim.
+    let rim: Vec<bloodshot.SdfOp3D> = [.Sphere { center: v(-0.262, -0.05, 0.0), radius: 0.008 }]
+    for i in 0..16 {
+        let a = 0.19 + (std.f32.PI - 0.38) * i.to_f32() / 16.0
+        let b = 0.19 + (std.f32.PI - 0.38) * (i + 1).to_f32() / 16.0
+        rod(mut rim, v(-0.268 * std.f32.cos(a), -0.268 * std.f32.sin(a), 0.004), v(-0.268 * std.f32.cos(b), -0.268 * std.f32.sin(b), 0.004), 0.017, 0.004)
     }
-    let lid = bloodshot.sdf_mesh(lids.view_of(), bloodshot.SdfGrid3D { min: v(-0.66, 2.6, 0.46), max: v(0.66, 3.0, 1.15), nx: 140, ny: 46, nz: 74 })?
+    let lash = bloodshot.sdf_mesh(rim.view_of(), bloodshot.SdfGrid3D { min: v(-0.31, -0.31, -0.04), max: v(0.31, 0.0, 0.04), nx: 124, ny: 62, nz: 16 })?
 
     let tuft = bloodshot.Groom3D { breakup: 0.2 }
     for i in 0..7 {
@@ -518,7 +599,7 @@ priv fn film() -> bloodshot.Scene<Set> fails { bloodshot.Error } {
         body_gold: coat(mut g, body_mesh, false, false)?, body_cream: coat(mut g, body_mesh, false, true)?
         sky: sunset(mut g)?
         body: painted(mut g, body_mesh, false)?, head: painted(mut g, head_mesh, true)?
-        eye: eyeball(mut g)?, lid: g.add(move lid), nose: g.add(move nose_mesh), line: g.add(move line)
+        eye: eyeball(mut g)?, lid: g.add(move lid), lash: g.add(move lash), nose: g.add(move nose_mesh), line: g.add(move line)
         mane_front: mane(mut g, 0, 2)?, mane_back: mane(mut g, 2, 6)?, tuft: g.groom(move tuft)?
         grass: grass(mut g)?, wood: tree.wood, leaves: tree.leaves
         ground: g.add(bloodshot.Mesh3D.slab(v(160.0, 0.2, 160.0), 0.0)), card: g.add(bloodshot.Mesh3D.panel())
