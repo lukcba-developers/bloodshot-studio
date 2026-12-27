@@ -47,7 +47,7 @@ Run `./studio help` for every command. Extra flags go straight to the engine.
 Characters live once in `series/` and any film can use them. A pose is plain data:
 
 ```
-bloodshot.series.Tomi { x: 480.0, ground: 470.0, mouth: bloodshot.series.Mouth.Open }.draw(mut stage, t)
+bloodshot.series.Fran { x: 480.0, ground: 470.0, mouth: bloodshot.series.Mouth.Open }.draw(mut stage, t)
 bloodshot.series.Lion { kin: bloodshot.series.Kin.Cub, x: 700.0, ground: 470.0, scale: 0.4 }.draw(mut stage, t)
 ```
 

@@ -31,7 +31,7 @@ impl bloodshot.Painter for Sheet {
             let floor = ui.Rect.new(0.0, FLOOR_PT, 960.0, 540.0 - FLOOR_PT)
             let _ = bloodshot.draw_panel_spec(mut v, "floor", floor, bloodshot.PanelSpec { fill: FLOOR })
             if t < bloodshot.ms(LION_MS) {
-                draw_tomi(sheet.stand, mut stage, t)
+                draw_fran(sheet.stand, mut stage, t)
             } else if t < bloodshot.ms(TOGETHER_MS) {
                 draw_pride(sheet.stand, mut stage, t)
             } else {
@@ -42,14 +42,14 @@ impl bloodshot.Painter for Sheet {
 }
 
 /// Walking, surprised without his hat, and taking notes.
-priv fn draw_tomi(stand: f32, mut stage: bloodshot.Stage, t: u64) {
-    let walker = bloodshot.series.Tomi { x: 60.0, ground: stand, scale: 1.35 }
+priv fn draw_fran(stand: f32, mut stage: bloodshot.Stage, t: u64) {
+    let walker = bloodshot.series.Fran { x: 60.0, ground: stand, scale: 1.35 }
     walker.walking(bloodshot.secs(t) * 0.55).draw(mut stage, t)
 
     let hit = bloodshot.ramp(t, bloodshot.ms(SURPRISE_MS), bloodshot.ms(500))
     let jump = bloodshot.ease_at(bloodshot.Ease.snap(), hit)
     let hop = std.f32.sin(std.f32.PI * hit)
-    let shocked = bloodshot.series.Tomi {
+    let shocked = bloodshot.series.Fran {
         x: 500.0, ground: stand, scale: 1.35, lift: 26.0 * hop, stretch: 1.0 + 0.08 * hop
         brow: jump, open: jump
         mouth: if hit > 0.0 { bloodshot.series.Mouth.Round } else { bloodshot.series.Mouth.Smile }
@@ -60,7 +60,7 @@ priv fn draw_tomi(stand: f32, mut stage: bloodshot.Stage, t: u64) {
     shocked.draw(mut stage, t)
 
     let scribble = 3.0 * bloodshot.series.sway(t, 420, 0.0)
-    let writer = bloodshot.series.Tomi {
+    let writer = bloodshot.series.Fran {
         x: 780.0, ground: stand, scale: 1.35, tilt_rad: 0.08
         look: bloodshot.series.pt(0.6, 0.9), mouth: bloodshot.series.Mouth.Open, open: 0.45
         hand: bloodshot.series.pt(40.0 + scribble, -84.0), holds: bloodshot.series.Prop.Notebook
@@ -80,13 +80,13 @@ priv fn draw_pride(stand: f32, mut stage: bloodshot.Stage, t: u64) {
     bloodshot.series.Lion { kin: bloodshot.series.Kin.Cub, x: 780.0, ground: stand, scale: 0.72, faces_left: true, look: up, seed: 4 }.draw(mut stage, t)
 }
 
-/// Everyone side by side, to compare sizes. Tomi waves.
+/// Everyone side by side, to compare sizes. Fran waves.
 priv fn draw_together(stand: f32, mut stage: bloodshot.Stage, t: u64) {
     let wave = 9.0 * bloodshot.series.sway(t, 620, 0.0)
     bloodshot.series.Lion { kin: bloodshot.series.Kin.Lioness, x: 190.0, ground: stand, scale: 0.65, seed: 1 }.draw(mut stage, t)
     bloodshot.series.Lion { x: 400.0, ground: stand, scale: 0.75, look: bloodshot.series.pt(0.6, 0.0), seed: 2 }.draw(mut stage, t)
     bloodshot.series.Lion { kin: bloodshot.series.Kin.Cub, x: 575.0, ground: stand, scale: 0.4, look: bloodshot.series.pt(0.8, -0.6), seed: 4 }.draw(mut stage, t)
-    let friend = bloodshot.series.Tomi {
+    let friend = bloodshot.series.Fran {
         x: 750.0, ground: stand, scale: 0.75, faces_left: true, tilt_rad: 0.05, mouth: bloodshot.series.Mouth.Open, open: 0.5
         hand: bloodshot.series.pt(60.0 + 0.6 * wave, -137.0)
     }
@@ -97,7 +97,7 @@ priv fn draw_together(stand: f32, mut stage: bloodshot.Stage, t: u64) {
 
 priv fn film() -> bloodshot.Scene<Sheet> fails { bloodshot.Error } {
     let seq = bloodshot.Seq.new()
-    let _ = seq.beat("Tomi")
+    let _ = seq.beat("Fran")
     seq.seek(bloodshot.ms(SURPRISE_MS + 500))
     let _ = seq.beat("Surprise")
     seq.seek(bloodshot.ms(LION_MS))
