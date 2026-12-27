@@ -111,15 +111,20 @@ list_films() {
   done
 }
 
-# The engine loads every staged film, so one syntax error would block the others. A copy newer
-# than its binary has never compiled: drop it, and it returns when that film is next used.
-unstage_broken_siblings() {
-  local file name staged
+# The engine loads every staged film, so one that does not compile would block the others. Keep
+# only copies that match their film and compiled against the current series/. A dropped copy
+# returns when that film is next used.
+unstage_stale_films() {
+  local file name staged binary
   for file in "$ROOT"/films/*/film.blood; do
     name="$(basename "$(dirname "$file")")"
     staged="$FLAGSHIP/$name.blood"
-    [[ "$name" != "$FILM" && -f "$staged" ]] || continue
-    [[ "$ENGINE/target/$name" -nt "$staged" ]] || rm -f "$staged"
+    binary="$ENGINE/target/$name"
+    [[ "$name" != "${FILM:-}" && -f "$staged" ]] || continue
+    if [[ ! "$binary" -nt "$staged" ]] || ! cmp -s "$file" "$staged" ||
+      [[ -n "$(find "$ENGINE/src/stage/kit" -name 'series_*.blood' -newer "$binary")" ]]; then
+      rm -f "$staged"
+    fi
   done
 }
 
@@ -149,7 +154,7 @@ stage_film() {
   require_free_name "$FILM"
   grep -q "^namespace bloodshot\.$FILM\$" "$source" || die "films/$FILM/film.blood must declare: namespace bloodshot.$FILM"
   stage_series
-  unstage_broken_siblings
+  unstage_stale_films
   cmp -s "$source" "$FLAGSHIP/$FILM.blood" || cp "$source" "$FLAGSHIP/$FILM.blood"
   OUT="$ROOT/out/$FILM"
   mkdir -p "$OUT"
@@ -172,6 +177,7 @@ case "$command" in
     require_engine
     require_compiler
     stage_series
+    unstage_stale_films
     tests=()
     while IFS= read -r file; do
       tests+=("src/stage/kit/series_$(basename "$file")")
