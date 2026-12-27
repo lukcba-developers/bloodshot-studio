@@ -1,0 +1,154 @@
+/// __title__. State the one change this film shows.
+/// Stage coordinates: 960 x 540 points, 1920 x 1080 pixels at 2x.
+namespace bloodshot.__name__
+
+// ── Copy ───────────────────────────────────────────────────────────────────────
+
+priv const TITLE: str = "__title__"
+priv const CAPTION: str = "Say one thing, then show it."
+
+// ── Look ───────────────────────────────────────────────────────────────────────
+
+priv const GROUND: ui.Color = ui.Color.srgb(16u8, 18u8, 21u8, 1.0)
+priv const PAPER: ui.Color = ui.Color.srgb(246u8, 240u8, 218u8, 1.0)
+priv const MUTED: ui.Color = ui.Color.srgb(164u8, 168u8, 174u8, 1.0)
+priv const ACCENT: ui.Color = ui.Color.srgb(255u8, 151u8, 76u8, 1.0)
+
+// Every line hangs from the same left edge.
+priv const SPINE_PT: f32 = 96.0
+priv const TITLE_PT: f32 = 64.0
+priv const TITLE_BASE_PT: f32 = 262.0
+priv const RULE_TOP_PT: f32 = 288.0
+priv const RULE_WIDTH_PT: f32 = 240.0
+priv const CAPTION_PT: f32 = 24.0
+priv const CAPTION_BASE_PT: f32 = 334.0
+
+// ── Timing ─────────────────────────────────────────────────────────────────────
+
+// Picture and sound read the same grid.
+priv const BPM: f64 = 120.0
+priv const TITLE_IN_MS: u64 = 500
+priv const RULE_MS: u64 = 600
+priv const FADE_MS: u64 = 100
+priv const CAPTION_BEAT: u64 = 3
+priv const END_BEAT: u64 = 8
+
+priv fn clock() -> bloodshot.BeatGrid { bloodshot.BeatGrid.new(BPM) }
+
+// ── Controls ───────────────────────────────────────────────────────────────────
+
+/// Values that look.json and --set change without recompiling.
+@derive(Copy)
+priv struct Settings {
+    title_ns: u64
+    accent: ui.Color
+}
+
+priv fn controls(mut params: bloodshot.FilmParams) -> Settings fails { bloodshot.Error } {
+    let title_in = params.time_ms(bloodshot.TimeParam {
+        name: "title_in", domain: .Edit, default_ms: TITLE_IN_MS, min_ms: 200, max_ms: 1200
+        duration_ms: .Some(RULE_MS), help: "When the title lands; its tick follows"
+    })?
+    let accent = params.color(bloodshot.ColorParam {
+        name: "accent", domain: .Look, initial: ACCENT, help: "Color of the rule"
+    })?
+    Settings { title_ns: bloodshot.ms(title_in), accent }
+}
+
+// ── Picture ────────────────────────────────────────────────────────────────────
+
+/// Everything measured once in film(), so draw() stays a pure function of time.
+priv struct Card {
+    settings: Settings
+    title: bloodshot.TypeBox
+    caption: bloodshot.TypeBox
+}
+
+impl bloodshot.Painter for Card {
+    fn draw(card: Card, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+        let t = sample.t_ns
+        let title_ns = card.settings.title_ns
+        let ground = v.style(ui.Style { bg: .Some(GROUND) })
+        v.stack("root", ui.Box { style: ground, w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
+            stage.set_cinema_grade(bloodshot.gpu.CinemaGrade.apple_dark())
+
+            bloodshot.draw_text_reveal(
+                mut v, mut stage, "title", TITLE,
+                bloodshot.AlignX.Left(SPINE_PT), bloodshot.AlignY.Baseline(TITLE_BASE_PT), card.title, PAPER,
+                bloodshot.TextReveal.RollUp { at_ns: title_ns, sp: bloodshot.spring_snappy(), lift_em: 1.0 },
+                bloodshot.RevealAccent.none(), t,
+            )
+
+            let drawn = bloodshot.ease_at(bloodshot.Ease.snap(), bloodshot.ramp(t, title_ns, bloodshot.ms(RULE_MS)))
+            let rule = ui.Rect.new(SPINE_PT, RULE_TOP_PT, RULE_WIDTH_PT * drawn, 3.0)
+            // The verifier rejects shapes that appear at full strength in one frame.
+            let ink = bloodshot.with_alpha(card.settings.accent, bloodshot.ramp(t, title_ns, bloodshot.ms(FADE_MS)))
+            let _ = bloodshot.draw_panel_spec(mut v, "rule", rule, bloodshot.PanelSpec { fill: ink })
+
+            bloodshot.draw_text_reveal(
+                mut v, mut stage, "caption", CAPTION,
+                bloodshot.AlignX.Left(SPINE_PT), bloodshot.AlignY.Baseline(CAPTION_BASE_PT), card.caption, MUTED,
+                bloodshot.TextReveal.RollUp {
+                    at_ns: clock().beat_ns(CAPTION_BEAT), sp: bloodshot.spring_smooth(), lift_em: 1.0
+                },
+                bloodshot.RevealAccent.none(), t,
+            )
+        }
+    }
+}
+
+// ── Film ───────────────────────────────────────────────────────────────────────
+
+priv fn film(settings: Settings) -> bloodshot.Scene<Card> needs { std.sys.Fs, bloodshot.TextHost } fails { bloodshot.Error } {
+    let grid = clock()
+    let end_ns = grid.beat_ns(END_BEAT)
+
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat("Open")
+    seq.seek(settings.title_ns)
+    let _ = seq.beat("Title")
+    seq.seek(grid.beat_ns(CAPTION_BEAT))
+    let _ = seq.beat("Caption")
+    seq.seek(end_ns)
+
+    // Sound cues take seconds. Paths are relative to engine/, where the film runs.
+    let track = audio.sfx.Track.new(end_ns, 48000u32)
+    track.add_harmonic_tick(settings.title_ns.to_f64() / 1_000_000_000.0, 440.0, -0.2, -12.0)
+    track.add_harmonic_tick(grid.beat_s(CAPTION_BEAT), 660.0, 0.2, -16.0)
+    let wav = "target/__name__.wav"
+    bloodshot.write_wav_i16(wav, track.master_clean(-21.5, -2.5))?
+
+    let card = Card {
+        settings
+        title: bloodshot.TypeBox.measure(TITLE_PT, ui.FACE_SEMIBOLD)
+        caption: bloodshot.TypeBox.measure(CAPTION_PT, ui.FACE_REGULAR)
+    }
+    bloodshot.Scene<Card> {
+        title: TITLE, duration_ns: end_ns, rig: move card, tl: seq.compile_timeline()?
+        spec: bloodshot.CanvasSpec { shutter_samples: bloodshot.SubSamples(8u8), ..bloodshot.CanvasSpec.hd1080p60() }
+        auto_glide: true, audio: [bloodshot.AudioClip.single(wav)]
+    }
+}
+
+priv fn run(args: Vec<str>) -> u8 needs {
+    std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Clock,
+    ui.WindowHost, bloodshot.Host, bloodshot.TextHost
+} {
+    let params = try { bloodshot.FilmParams.parse(args)? } catch { u => return cli.report(u) }
+    try {
+        params.apply_cli_overrides()?
+        let settings = controls(mut params)?
+        match params.finish()? {
+            .Some(opts) => bloodshot.run_scene_cli(film(settings)?, opts)
+            .None => 0u8
+        }
+    } catch {
+        e => { std.sys.Stdio.eprintln("__name__: ${e.detail}"); 1u8 }
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        run(std.os.args())
+    }
+}

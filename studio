@@ -1,0 +1,219 @@
+#!/usr/bin/env bash
+# Studio CLI: films live in films/, the pinned engine in engine/, renders in out/.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")" && pwd)"
+ENGINE="$ROOT/engine"
+BLOODSHOT="$ENGINE/scripts/bloodshot"
+FLAGSHIP="$ENGINE/src/examples/flagship"
+
+usage() {
+  cat <<'USAGE'
+usage: ./studio <command> [film] [engine flags]
+
+Start
+  setup                       Fetch the engine and install its pinned compiler
+  new <film> [--from <film>]  Create films/<film>/ from the template, one of your
+                              films, or an engine example (celadon, copper_relay)
+  list                        List your films
+
+Iterate (fastest first)
+  check <film>                Verify every frame on the CPU: overlaps, pops, contrast, loudness
+  test                        Run the tests of the shared cast in series/
+  params <film>               List the controls that look.json and --set can change
+  still <film> <time>         Render one frame, e.g. f90 or 1.5s
+  beats <film>                Render a still at every beat
+  strip <film>                Render a labeled contact sheet
+  preview <film>              Open the interactive scrubber
+
+Deliver
+  draft <film>                Render 960x540 at 30 fps, no audio
+  render <film>               Render the final 1080p60 movie with sound
+  view <film>                 Open the final movie in your video player
+
+  engine <args>               Run the engine's own CLI, e.g. ./studio engine catalog "TextReveal"
+
+Extra flags reach the engine: ./studio still intro f90 --set accent=#4cc9f0
+USAGE
+}
+
+die() {
+  printf 'studio: %s\n' "$*" >&2
+  exit 1
+}
+
+require_engine() {
+  [[ -x "$BLOODSHOT" ]] || die "engine/ is empty; run ./studio setup"
+}
+
+require_compiler() {
+  if [[ -z "${BLOOD_BIN:-}" ]] && ! compgen -G "$ENGINE/.toolchain/blood-*/bin/blood" >/dev/null; then
+    die "the Blood compiler is not installed; run ./studio setup"
+  fi
+}
+
+# A film shares the engine's namespace and target/ directory, so its name must be free there.
+# Only tracked engine files count: staged copies of our own films are untracked.
+require_free_name() {
+  local name="$1"
+  [[ "$name" =~ ^[a-z][a-z0-9_]*$ ]] || die "invalid film name '$name' (use snake_case, e.g. product_launch)"
+  if [[ -n "$(git -C "$ENGINE" ls-files "src/cli/$name.blood" "src/examples/*/$name.blood")" ]] ||
+    git -C "$ENGINE" grep -qE "^namespace bloodshot\.$name\$|(fn|const|struct|enum|trait|service) $name([^A-Za-z0-9_]|\$)" -- src; then
+    die "'$name' is already used by the engine; pick another name"
+  fi
+}
+
+new_film() {
+  require_engine
+  local name="${1:-}" from="" dir title
+  [[ -n "$name" ]] || die "usage: ./studio new <film> [--from <film>]"
+  if [[ $# -gt 1 ]]; then
+    [[ $# -eq 3 && "$2" == --from ]] || die "usage: ./studio new <film> [--from <film>]"
+    from="$3"
+  fi
+  require_free_name "$name"
+  dir="$ROOT/films/$name"
+  [[ ! -e "$dir" ]] || die "films/$name already exists"
+  title="$(awk -v name="$name" 'BEGIN {
+    n = split(name, words, "_")
+    for (i = 1; i <= n; i++) printf "%s%s%s", (i > 1 ? " " : ""), toupper(substr(words[i], 1, 1)), substr(words[i], 2)
+  }')"
+
+  if [[ -n "$from" && -f "$ROOT/films/$from/film.blood" ]]; then
+    cp -R "$ROOT/films/$from" "$dir"
+  else
+    local source="$ROOT/templates/film.blood"
+    if [[ -n "$from" ]]; then
+      source="$FLAGSHIP/$from.blood"
+      git -C "$ENGINE" ls-files --error-unmatch "src/examples/flagship/$from.blood" >/dev/null 2>&1 ||
+        die "unknown film '$from' (not in films/ or the engine examples)"
+    fi
+    mkdir -p "$dir/assets"
+    touch "$dir/assets/.gitkeep"
+    cp "$source" "$dir/film.blood"
+    printf '{}\n' > "$dir/look.json"
+  fi
+  cp "$ROOT/templates/brief.md" "$dir/brief.md"
+
+  FROM="$from" NAME="$name" TITLE="$title" perl -pi -e '
+    s/(?<![A-Za-z0-9])\Q$ENV{FROM}\E(?![A-Za-z0-9])/$ENV{NAME}/g if $ENV{FROM};
+    s/__name__/$ENV{NAME}/g;
+    s/__title__/$ENV{TITLE}/g;
+  ' "$dir/film.blood" "$dir/brief.md"
+  printf 'Created films/%s. Fill in brief.md, then edit film.blood and run ./studio check %s\n' "$name" "$name"
+}
+
+list_films() {
+  local file
+  for file in "$ROOT"/films/*/film.blood; do
+    [[ -f "$file" ]] || continue
+    printf '%-24s %s\n' "$(basename "$(dirname "$file")")" "$(sed -n '1s,^/// *,,p' "$file")"
+  done
+}
+
+# The engine loads every staged film, so one syntax error would block the others. A copy newer
+# than its binary has never compiled: drop it, and it returns when that film is next used.
+unstage_broken_siblings() {
+  local file name staged
+  for file in "$ROOT"/films/*/film.blood; do
+    name="$(basename "$(dirname "$file")")"
+    staged="$FLAGSHIP/$name.blood"
+    [[ "$name" != "$FILM" && -f "$staged" ]] || continue
+    [[ "$ENGINE/target/$name" -nt "$staged" ]] || rm -f "$staged"
+  done
+}
+
+# Films cannot import each other, but all of them can import the engine's stage kit, so the shared
+# cast is staged there. The prefix keeps it apart from the engine's own files.
+stage_series() {
+  local kit="$ENGINE/src/stage/kit" file staged
+  for file in "$ROOT"/series/*.blood; do
+    [[ -f "$file" ]] || continue
+    staged="$kit/series_$(basename "$file")"
+    cmp -s "$file" "$staged" || cp "$file" "$staged"
+  done
+  for staged in "$kit"/series_*.blood; do
+    [[ ! -f "$staged" || -f "$ROOT/series/${staged##*/series_}" ]] || rm -f "$staged"
+  done
+}
+
+# The engine only compiles films inside its own tree. Copy instead of symlinking: its rebuild
+# check reads the file's own timestamps and would miss edits made through a link.
+stage_film() {
+  require_engine
+  require_compiler
+  FILM="${1:-}"
+  [[ -n "$FILM" ]] || die "missing film name; run ./studio list"
+  local source="$ROOT/films/$FILM/film.blood"
+  [[ -f "$source" ]] || die "unknown film '$FILM'; run ./studio list"
+  require_free_name "$FILM"
+  grep -q "^namespace bloodshot\.$FILM\$" "$source" || die "films/$FILM/film.blood must declare: namespace bloodshot.$FILM"
+  stage_series
+  unstage_broken_siblings
+  cmp -s "$source" "$FLAGSHIP/$FILM.blood" || cp "$source" "$FLAGSHIP/$FILM.blood"
+  OUT="$ROOT/out/$FILM"
+  mkdir -p "$OUT"
+  if [[ -f "$ROOT/films/$FILM/look.json" ]]; then
+    export BLOODSHOT_PARAMS="$ROOT/films/$FILM/look.json"
+  fi
+}
+
+command="${1:-help}"
+shift || true
+
+case "$command" in
+  setup)
+    git -C "$ROOT" submodule update --init engine
+    exec "$BLOODSHOT" setup
+    ;;
+  new) new_film "$@" ;;
+  list) list_films ;;
+  test)
+    require_engine
+    require_compiler
+    stage_series
+    tests=()
+    while IFS= read -r file; do
+      tests+=("src/stage/kit/series_$(basename "$file")")
+    done < <(grep -lE '^test "' "$ROOT"/series/*.blood)
+    [[ ${#tests[@]} -gt 0 ]] || die "series/ has no tests"
+    exec "$BLOODSHOT" test "${tests[@]}" "$@"
+    ;;
+  check | params | still | beats | strip | preview | draft | render)
+    stage_film "$@"
+    shift
+    case "$command" in
+      check) exec "$BLOODSHOT" verify "$FILM" "$@" ;;
+      params) exec "$BLOODSHOT" params "$FILM" "$@" ;;
+      still)
+        [[ $# -gt 0 && "$1" != --* ]] || die "usage: ./studio still <film> <time>, e.g. f90 or 1.5s"
+        at="$1"
+        shift
+        "$BLOODSHOT" frame "$FILM" "$at" "$OUT/still-$at.png" "$@"
+        printf '%s\n' "$OUT/still-$at.png"
+        ;;
+      beats) exec "$BLOODSHOT" beats "$FILM" "$OUT/beats" "$@" ;;
+      strip) exec "$BLOODSHOT" strip "$FILM" "$OUT/strip.png" "$@" ;;
+      preview)
+        # params builds only when the film changed; build always recompiles.
+        "$BLOODSHOT" params "$FILM" >/dev/null
+        cd "$ENGINE"
+        exec "./target/$FILM" --preview "$@"
+        ;;
+      draft) exec "$BLOODSHOT" render "$FILM" "$OUT/draft.mp4" --draft "$@" ;;
+      render) exec "$BLOODSHOT" render "$FILM" "$OUT/$FILM.mp4" "$@" ;;
+    esac
+    ;;
+  view)
+    movie="$ROOT/out/${1:?usage: ./studio view <film>}/$1.mp4"
+    [[ -f "$movie" ]] || die "no render yet; run ./studio render $1"
+    # Bloodshot's own viewer opens films and images, not movies.
+    exec open "$movie"
+    ;;
+  engine)
+    require_engine
+    exec "$BLOODSHOT" "$@"
+    ;;
+  help | --help | -h) usage ;;
+  *) die "unknown command '$command'; run ./studio help" ;;
+esac

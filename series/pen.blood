@@ -1,0 +1,343 @@
+/// Drawing and timing primitives shared by the cast. Every part is filled triangles, so parts
+/// stack in the order they are drawn.
+namespace bloodshot.series
+
+/// Most points one outline can hold.
+priv const RIM_MAX: u64 = 72
+/// Most curve samples between two points of a `blob`.
+priv const BLOB_STEPS: u64 = 6
+
+/// Maps a part's own units to points on the stage. Origin at the part's pivot, y down.
+@derive(Copy)
+pub struct Pen {
+    pub xx: f32 = 1.0
+    pub xy: f32 = 0.0
+    pub yx: f32 = 0.0
+    pub yy: f32 = 1.0
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+}
+
+pub fn Pen.at(x: f32, y: f32) -> Pen { Pen { x, y } }
+
+pub fn Pen.map(p: Pen, at: ui.canvas.Pt) -> ui.canvas.Pt {
+    ui.canvas.Pt.new(p.xx * at.x + p.xy * at.y + p.x, p.yx * at.x + p.yy * at.y + p.y)
+}
+
+/// The pen with its pivot moved by (`dx`, `dy`) in its own units.
+pub fn Pen.moved(p: Pen, dx: f32, dy: f32) -> Pen {
+    let to = p.map(pt(dx, dy))
+    Pen { x: to.x, y: to.y, ..p }
+}
+
+/// The pen scaled about its pivot. A negative `sx` mirrors the part.
+pub fn Pen.scaled(p: Pen, sx: f32, sy: f32) -> Pen {
+    Pen { xx: p.xx * sx, yx: p.yx * sx, xy: p.xy * sy, yy: p.yy * sy, ..p }
+}
+
+/// The pen turned clockwise about its pivot.
+pub fn Pen.turned(p: Pen, rad: f32) -> Pen {
+    let c = std.f32.cos(rad)
+    let s = std.f32.sin(rad)
+    Pen {
+        xx: p.xx * c + p.xy * s, xy: p.xy * c - p.xx * s
+        yx: p.yx * c + p.yy * s, yy: p.yy * c - p.yx * s
+        ..p
+    }
+}
+
+/// Vertical gradient across one part.
+@derive(Copy)
+pub struct Ink { pub top: ui.Color, pub bottom: ui.Color }
+
+pub fn Ink.flat(c: ui.Color) -> Ink { Ink { top: c, bottom: c } }
+
+/// How much the pen enlarges a length, on average over directions.
+priv fn Pen.zoom(p: Pen) -> f32 { std.f32.sqrt((p.xx * p.yy - p.xy * p.yx).abs()) }
+
+/// Sides that keep a circle of `radius` points within half a pixel of round at 1080p. A frame holds
+/// 4,096 triangles, so small parts must not spend what only large ones need.
+priv fn sides(radius: f32) -> u64 {
+    std.num.clamp<u64>(1 + (4.7 * std.f32.sqrt(std.num.max<f32>(radius, 0.0))).to_u64(), 7, 48)
+}
+
+pub fn pt(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x, y) }
+
+pub fn rgb(r: u8, g: u8, b: u8) -> ui.Color { ui.Color.srgb(r, g, b, 1.0) }
+
+pub fn mix(a: f32, b: f32, u: f32) -> f32 { a + (b - a) * u }
+
+/// Fills the outline `rim`, every point of which must be visible from `hub`.
+priv fn fan(mut stage: bloodshot.Stage, pen: Pen, hub: ui.canvas.Pt, rim: [ui.canvas.Pt], ink: Ink) {
+    if rim.len < 3 { return }
+    let lo = rim[0].y
+    let hi = rim[0].y
+    for p in rim {
+        lo = std.num.min<f32>(lo, p.y)
+        hi = std.num.max<f32>(hi, p.y)
+    }
+    let span = std.num.max<f32>(hi - lo, 0.001)
+    let h = pen.map(hub)
+    let h_ink = bloodshot.mix_color(ink.top, ink.bottom, ui.clamp01((hub.y - lo) / span))
+    let last = rim[rim.len - 1]
+    let a = pen.map(last)
+    let a_ink = bloodshot.mix_color(ink.top, ink.bottom, (last.y - lo) / span)
+    // Only the outer edge is smoothed; the spokes must not show.
+    let spokes = ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_CA
+    for p in rim {
+        let b = pen.map(p)
+        let b_ink = bloodshot.mix_color(ink.top, ink.bottom, (p.y - lo) / span)
+        stage.tri(ui.engine.tri_inst(h.x, h.y, a.x, a.y, b.x, b.y, h_ink, a_ink, b_ink, 1.0, ui.engine.NO_CLIP, spokes))
+        a = b
+        a_ink = b_ink
+    }
+}
+
+/// Fills a convex outline with two triangles fewer than `fan`, by zigzagging between its two sides.
+/// `joined` leaves the edge from the last point to the first unsmoothed, to meet another part.
+priv fn convex(mut stage: bloodshot.Stage, pen: Pen, rim: [ui.canvas.Pt], ink: Ink, joined: bool) {
+    if rim.len < 3 { return }
+    let top = rim[0].y
+    let bottom = rim[0].y
+    for p in rim {
+        top = std.num.min<f32>(top, p.y)
+        bottom = std.num.max<f32>(bottom, p.y)
+    }
+    let span = std.num.max<f32>(bottom - top, 0.001)
+    let lo: u64 = 0
+    let hi = rim.len - 1
+    let from_lo = true
+    let shared = joined
+    while hi - lo >= 2 {
+        let tip = if from_lo { lo + 1 } else { hi - 1 }
+        let last = hi - lo == 2
+        // The edge shared with the previous triangle is CA; the rim is AB from the low side and BC
+        // from the high side; the remaining edge is shared with the next triangle, if any.
+        let flags = if shared { ui.engine.TRI_SHARP_CA } else { 0 }
+        if !last { flags = flags | (if from_lo { ui.engine.TRI_SHARP_BC } else { ui.engine.TRI_SHARP_AB }) }
+        let a = pen.map(rim[lo])
+        let b = pen.map(rim[tip])
+        let c = pen.map(rim[hi])
+        let a_ink = bloodshot.mix_color(ink.top, ink.bottom, (rim[lo].y - top) / span)
+        let b_ink = bloodshot.mix_color(ink.top, ink.bottom, (rim[tip].y - top) / span)
+        let c_ink = bloodshot.mix_color(ink.top, ink.bottom, (rim[hi].y - top) / span)
+        stage.tri(ui.engine.tri_inst(a.x, a.y, b.x, b.y, c.x, c.y, a_ink, b_ink, c_ink, 1.0, ui.engine.NO_CLIP, flags))
+        if from_lo { lo = tip } else { hi = tip }
+        from_lo = !from_lo
+        shared = true
+    }
+}
+
+priv fn center_of(pts: [ui.canvas.Pt]) -> ui.canvas.Pt {
+    let x: f32 = 0.0
+    let y: f32 = 0.0
+    for p in pts {
+        x += p.x
+        y += p.y
+    }
+    let n = pts.len.to_f32()
+    pt(x / n, y / n)
+}
+
+/// A straight-sided part.
+pub fn plate(mut stage: bloodshot.Stage, pen: Pen, pts: [ui.canvas.Pt], ink: Ink) {
+    fan(mut stage, pen, center_of(pts), pts, ink)
+}
+
+/// An ellipse, with as many sides as its size on the stage needs.
+pub fn oval(mut stage: bloodshot.Stage, pen: Pen, cx: f32, cy: f32, rx: f32, ry: f32, ink: Ink) {
+    ring_fan(mut stage, pen, cx, cy, rx, ry, sides(std.f32.sqrt(rx * ry) * pen.zoom()), ink)
+}
+
+/// An ellipse with a few more sides than an `oval`, for eyes: viewers look there first.
+pub fn orb(mut stage: bloodshot.Stage, pen: Pen, cx: f32, cy: f32, rx: f32, ry: f32, ink: Ink) {
+    ring_fan(mut stage, pen, cx, cy, rx, ry, sides(std.f32.sqrt(rx * ry) * pen.zoom()) + 4, ink)
+}
+
+priv fn ring_fan(mut stage: bloodshot.Stage, pen: Pen, cx: f32, cy: f32, rx: f32, ry: f32, wanted: u64, ink: Ink) {
+    let n = std.num.min<u64>(wanted, RIM_MAX)
+    let rim: [ui.canvas.Pt; 72] = [pt(0.0, 0.0); 72]
+    for i in 0..n {
+        let a = std.f32.TAU * i.to_f32() / n.to_f32()
+        rim[i] = pt(cx + rx * std.f32.cos(a), cy + ry * std.f32.sin(a))
+    }
+    convex(mut stage, pen, rim[0..n], ink, false)
+}
+
+/// A soft closed shape through up to 12 points, listed in order around their center.
+pub fn blob(mut stage: bloodshot.Stage, pen: Pen, pts: [ui.canvas.Pt], ink: Ink) {
+    let n = pts.len
+    if n < 3 || n * BLOB_STEPS > RIM_MAX { return }
+    let hub = center_of(pts)
+    let radius: f32 = 0.0
+    for p in pts { radius = std.num.max<f32>(radius, ui.canvas.Pt.dist(hub, p)) }
+    let steps = std.num.clamp<u64>((sides(radius * pen.zoom()) + n / 2) / n, 2, BLOB_STEPS)
+    let rim: [ui.canvas.Pt; 72] = [pt(0.0, 0.0); 72]
+    for i in 0..n {
+        let p0 = pts[(i + n - 1) % n]
+        let p1 = pts[i]
+        let p2 = pts[(i + 1) % n]
+        let p3 = pts[(i + 2) % n]
+        for k in 0..steps {
+            let u = k.to_f32() / steps.to_f32()
+            rim[i * steps + k] = pt(spline(p0.x, p1.x, p2.x, p3.x, u), spline(p0.y, p1.y, p2.y, p3.y, u))
+        }
+    }
+    fan(mut stage, pen, hub, rim[0..n * steps], ink)
+}
+
+/// Catmull-Rom between `b` and `c`.
+priv fn spline(a: f32, b: f32, c: f32, d: f32, u: f32) -> f32 {
+    0.5 * (2.0 * b + (c - a) * u + (2.0 * a - 5.0 * b + 4.0 * c - d) * u * u + (3.0 * b - a - 3.0 * c + d) * u * u * u)
+}
+
+/// A curved, tapered stroke with round ends: `wa` wide at `a`, `wb` at `b`.
+pub fn limb(mut stage: bloodshot.Stage, pen: Pen, a: ui.canvas.Pt, ctrl: ui.canvas.Pt, b: ui.canvas.Pt, wa: f32, wb: f32, ink: ui.Color) {
+    let start = heading(a, ctrl, b, 0.0)
+    cap(mut stage, pen, a, pt(-start.x, -start.y), wa * 0.5, ink)
+    tuft(mut stage, pen, a, ctrl, b, wa, wb, ink)
+}
+
+/// A `limb` left open at `a`, where another part covers it.
+pub fn tuft(mut stage: bloodshot.Stage, pen: Pen, a: ui.canvas.Pt, ctrl: ui.canvas.Pt, b: ui.canvas.Pt, wa: f32, wb: f32, ink: ui.Color) {
+    band(mut stage, pen, a, ctrl, b, wa, wb, ink)
+    cap(mut stage, pen, b, heading(a, ctrl, b, 1.0), wb * 0.5, ink)
+}
+
+/// A `limb` left open at both ends.
+pub fn band(mut stage: bloodshot.Stage, pen: Pen, a: ui.canvas.Pt, ctrl: ui.canvas.Pt, b: ui.canvas.Pt, wa: f32, wb: f32, ink: ui.Color) {
+    let left = pt(0.0, 0.0)
+    let right = pt(0.0, 0.0)
+    // Only the bend needs samples. `n` pieces miss a curve whose control sits `sag` points off
+    // its chord by `sag / (2 n^2)` pixels. Thin strokes show corners beyond a quarter of a pixel.
+    let sag = ui.canvas.Pt.dist(ctrl, ui.canvas.Pt.mid(a, b)) * pen.zoom()
+    let steps = std.num.clamp<u64>((1.5 * std.f32.sqrt(sag) + 0.5).to_u64(), 1, 12)
+    for i in 0..steps + 1 {
+        let u = i.to_f32() / steps.to_f32()
+        let at = bloodshot.quad_eval(a, ctrl, b, u)
+        let dir = heading(a, ctrl, b, u)
+        let r = mix(wa, wb, u) * 0.5
+        let l = pen.map(pt(at.x + dir.y * r, at.y - dir.x * r))
+        let m = pen.map(pt(at.x - dir.y * r, at.y + dir.x * r))
+        if i > 0 {
+            let near = ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_CA
+            let far = ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_BC
+            stage.tri(ui.engine.tri_solid(left.x, left.y, right.x, right.y, m.x, m.y, ink, 1.0, ui.engine.NO_CLIP, near))
+            stage.tri(ui.engine.tri_solid(left.x, left.y, m.x, m.y, l.x, l.y, ink, 1.0, ui.engine.NO_CLIP, far))
+        }
+        left = l
+        right = m
+    }
+}
+
+/// Unit direction of travel along a quadratic curve.
+priv fn heading(a: ui.canvas.Pt, ctrl: ui.canvas.Pt, b: ui.canvas.Pt, u: f32) -> ui.canvas.Pt {
+    let x = mix(ctrl.x - a.x, b.x - ctrl.x, u)
+    let y = mix(ctrl.y - a.y, b.y - ctrl.y, u)
+    let d = std.f32.sqrt(x * x + y * y)
+    if d < 0.0001 { return pt(1.0, 0.0) }
+    pt(x / d, y / d)
+}
+
+/// Half disc closing a limb at `at`, bulging towards `dir`.
+priv fn cap(mut stage: bloodshot.Stage, pen: Pen, at: ui.canvas.Pt, dir: ui.canvas.Pt, r: f32, ink: ui.Color) {
+    let steps = sides(r * pen.zoom()) / 2
+    let rim: [ui.canvas.Pt; 32] = [at; 32]
+    for i in 0..steps + 1 {
+        let a = std.f32.PI * i.to_f32() / steps.to_f32()
+        let c = std.f32.cos(a)
+        let s = std.f32.sin(a)
+        rim[i] = pt(at.x + (dir.y * c + dir.x * s) * r, at.y + (dir.y * s - dir.x * c) * r)
+    }
+    convex(mut stage, pen, rim[0..steps + 1], Ink.flat(ink), true)
+}
+
+/// Curve control and reachable end of a two-part limb of equal halves that aims at `target`.
+@derive(Copy)
+pub struct Reach { pub ctrl: ui.canvas.Pt, pub end: ui.canvas.Pt }
+
+pub fn reach(root: ui.canvas.Pt, target: ui.canvas.Pt, half: f32, side: bloodshot.IkBend) -> Reach {
+    let from = bloodshot.RigPoint { x: root.x.to_f64(), y: root.y.to_f64() }
+    let to = bloodshot.RigPoint { x: target.x.to_f64(), y: target.y.to_f64() }
+    let bones = try {
+        bloodshot.ik_two_bone(from, to, half.to_f64(), half.to_f64(), bloodshot.TwoBoneOptions { bend: side })?
+    } catch {
+        // Only a non-finite pose fails: draw a straight limb.
+        _ => return Reach { ctrl: ui.canvas.Pt.mid(root, target), end: target }
+    }
+    let end = pt(bones.1.tip.x.to_f32(), bones.1.tip.y.to_f32())
+    let joint = pt(bones.0.tip.x.to_f32(), bones.0.tip.y.to_f32())
+    let mid = ui.canvas.Pt.mid(root, end)
+    // The curve must pass through the joint, so its control sits twice as far out.
+    Reach { ctrl: pt(2.0 * joint.x - mid.x, 2.0 * joint.y - mid.y), end }
+}
+
+/// Offset of one foot from its hip during a walk. `phase` counts full cycles: planted for the
+/// first half, lifted forward for the second. Run the other foot half a cycle later.
+pub fn gait(phase: f32, stride: f32, lift: f32) -> ui.canvas.Pt {
+    let u = phase - std.f32.floor(phase)
+    if u < 0.5 { return pt(stride * (0.5 - 2.0 * u), 0.0) }
+    let w = 2.0 * u - 1.0
+    pt(stride * (w - 0.5), -lift * std.f32.sin(std.f32.PI * w))
+}
+
+/// How far the body travels in `phase` cycles so that a planted foot does not slide.
+pub fn gait_travel(phase: f32, stride: f32) -> f32 { 2.0 * stride * phase }
+
+/// Eye opening from 0 (shut) to 1. `seed` keeps characters from blinking together.
+pub fn blink(t_ns: u64, seed: u64) -> f32 {
+    let every = bloodshot.ms(3400)
+    let at = (t_ns + bloodshot.ms(1130) * (seed % 7)) % every
+    let shut = bloodshot.ms(2900)
+    if at < shut { return 1.0 }
+    let closing = bloodshot.ramp(at, shut, bloodshot.ms(50))
+    let opening = bloodshot.ramp(at, shut + bloodshot.ms(90), bloodshot.ms(100))
+    1.0 - closing + opening
+}
+
+/// A loop from -1 to 1 with a period of `period_ms`, for breathing, tails and hair.
+pub fn sway(t_ns: u64, period_ms: u64, offset: f32) -> f32 {
+    std.f32.sin(bloodshot.secs(t_ns) * 1000.0 / period_ms.to_f32() * std.f32.TAU + offset)
+}
+
+test "series.Pen: turns, mirrors and moves in its own units" {
+    let turned = Pen.at(100.0, 50.0).turned(std.f32.PI * 0.5).moved(10.0, 0.0)
+    assert (turned.x - 100.0).abs() < 0.001 && (turned.y - 60.0).abs() < 0.001
+    let mirrored = Pen.at(100.0, 50.0).scaled(-2.0, 2.0).map(pt(10.0, 5.0))
+    assert mirrored.x == 80.0 && mirrored.y == 60.0
+}
+
+test "series.reach: the hand meets a near target and stops at full length for a far one" {
+    let near = reach(pt(0.0, 0.0), pt(30.0, 0.0), 25.0, bloodshot.IkBend.Positive)
+    assert ui.canvas.Pt.dist(near.end, pt(30.0, 0.0)) < 0.01
+    let far = reach(pt(0.0, 0.0), pt(90.0, 0.0), 25.0, bloodshot.IkBend.Positive)
+    assert (far.end.x - 50.0).abs() < 0.01
+}
+
+test "series.gait: a planted foot stays put while the body travels" {
+    let from = gait_travel(1.0, 40.0) + gait(1.0, 40.0, 12.0).x
+    for i in 0..10 {
+        let phase = 1.0 + i.to_f32() * 0.049
+        let foot = gait(phase, 40.0, 12.0)
+        assert (gait_travel(phase, 40.0) + foot.x - from).abs() < 0.01
+        assert foot.y == 0.0
+    }
+    assert gait_travel(2.0, 40.0) - gait_travel(1.0, 40.0) > 1.0
+}
+
+test "series.gait: the other half of the cycle lifts the foot and meets both ends" {
+    assert gait(0.75, 40.0, 12.0).y < -11.9
+    assert (gait(0.4999, 40.0, 12.0).x - gait(0.5001, 40.0, 12.0).x).abs() < 0.1
+    assert (gait(0.9999, 40.0, 12.0).x - gait(1.0, 40.0, 12.0).x).abs() < 0.1
+}
+
+test "series.blink: eyes shut briefly, mostly stay open and repeat for the same time" {
+    let shut: u64 = 0
+    for f in 0..600 {
+        let open = blink(f * 16_666_667, 3)
+        assert open >= 0.0 && open <= 1.0
+        assert open == blink(f * 16_666_667, 3)
+        if open < 0.2 { shut += 1 }
+    }
+    assert shut >= 4 && shut <= 40
+}

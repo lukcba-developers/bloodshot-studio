@@ -1,0 +1,123 @@
+/// Cast sheet. Shows every shared character acting, to review a change before the episodes use it.
+/// Stage coordinates: 960 x 540 points, 1920 x 1080 pixels at 2x.
+namespace bloodshot.cast_sheet
+
+// ── Look ───────────────────────────────────────────────────────────────────────
+
+priv const WALL: ui.Color = ui.Color.srgb(250u8, 240u8, 218u8, 1.0)
+priv const FLOOR: ui.Color = ui.Color.srgb(236u8, 214u8, 170u8, 1.0)
+priv const FLOOR_PT: f32 = 400.0
+priv const STAND_PT: f32 = 470.0
+
+// ── Timing ─────────────────────────────────────────────────────────────────────
+
+priv const LION_MS: u64 = 4000
+priv const TOGETHER_MS: u64 = 8000
+priv const END_MS: u64 = 11000
+priv const SURPRISE_MS: u64 = 1500
+priv const ROAR_MS: u64 = 5500
+priv const ROAR_HOLD_MS: u64 = 1100
+
+// ── Picture ────────────────────────────────────────────────────────────────────
+
+@derive(Copy)
+priv struct Sheet { stand: f32 }
+
+impl bloodshot.Painter for Sheet {
+    fn draw(sheet: Sheet, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+        let t = sample.t_ns
+        let wall = v.style(ui.Style { bg: .Some(WALL) })
+        v.stack("root", ui.Box { style: wall, w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut v =>
+            let floor = ui.Rect.new(0.0, FLOOR_PT, 960.0, 540.0 - FLOOR_PT)
+            let _ = bloodshot.draw_panel_spec(mut v, "floor", floor, bloodshot.PanelSpec { fill: FLOOR })
+            if t < bloodshot.ms(LION_MS) {
+                draw_tomi(sheet.stand, mut stage, t)
+            } else if t < bloodshot.ms(TOGETHER_MS) {
+                draw_pride(sheet.stand, mut stage, t)
+            } else {
+                draw_together(sheet.stand, mut stage, t)
+            }
+        }
+    }
+}
+
+/// Walking, surprised without his hat, and taking notes.
+priv fn draw_tomi(stand: f32, mut stage: bloodshot.Stage, t: u64) {
+    let walker = bloodshot.series.Tomi { x: 60.0, ground: stand, scale: 1.35 }
+    walker.walking(bloodshot.secs(t) * 0.55).draw(mut stage, t)
+
+    let hit = bloodshot.ramp(t, bloodshot.ms(SURPRISE_MS), bloodshot.ms(500))
+    let jump = bloodshot.ease_at(bloodshot.Ease.snap(), hit)
+    let hop = std.f32.sin(std.f32.PI * hit)
+    let shocked = bloodshot.series.Tomi {
+        x: 500.0, ground: stand, scale: 1.35, lift: 26.0 * hop, stretch: 1.0 + 0.08 * hop
+        brow: jump, open: jump
+        mouth: if hit > 0.0 { bloodshot.series.Mouth.Round } else { bloodshot.series.Mouth.Smile }
+        hand: bloodshot.series.pt(33.0 + 15.0 * jump, -51.0 - 67.0 * jump)
+        far_hand: bloodshot.series.pt(-31.0 - 15.0 * jump, -51.0 - 67.0 * jump)
+        hat: bloodshot.series.pt(-34.0 * jump, -58.0 * jump), hat_turn_rad: -0.5 * jump
+    }
+    shocked.draw(mut stage, t)
+
+    let scribble = 3.0 * bloodshot.series.sway(t, 420, 0.0)
+    let writer = bloodshot.series.Tomi {
+        x: 780.0, ground: stand, scale: 1.35, tilt_rad: 0.08
+        look: bloodshot.series.pt(0.6, 0.9), mouth: bloodshot.series.Mouth.Open, open: 0.45
+        hand: bloodshot.series.pt(40.0 + scribble, -84.0), holds: bloodshot.series.Prop.Notebook
+    }
+    writer.draw(mut stage, t)
+}
+
+/// The lion roars between a lioness and a cub.
+priv fn draw_pride(stand: f32, mut stage: bloodshot.Stage, t: u64) {
+    let rise = bloodshot.ramp(t, bloodshot.ms(ROAR_MS), bloodshot.ms(260))
+    let fall = bloodshot.ramp(t, bloodshot.ms(ROAR_MS + ROAR_HOLD_MS), bloodshot.ms(420))
+    let roar = bloodshot.ease_at(bloodshot.Ease.snap(), rise) * (1.0 - bloodshot.ease_at(bloodshot.Ease.exit(), fall))
+    let glance = bloodshot.series.pt(0.7 * roar, -0.3 * roar)
+    bloodshot.series.Lion { kin: bloodshot.series.Kin.Lioness, x: 190.0, ground: stand, scale: 1.2, look: glance, seed: 1 }.draw(mut stage, t)
+    bloodshot.series.Lion { x: 480.0, ground: stand + 16.0, scale: 1.42, roar, wind: 1.0 + 2.0 * roar, seed: 2 }.draw(mut stage, t)
+    let up = bloodshot.series.pt(-0.8, -0.8)
+    bloodshot.series.Lion { kin: bloodshot.series.Kin.Cub, x: 780.0, ground: stand, scale: 0.72, faces_left: true, look: up, seed: 4 }.draw(mut stage, t)
+}
+
+/// Everyone side by side, to compare sizes. Tomi waves.
+priv fn draw_together(stand: f32, mut stage: bloodshot.Stage, t: u64) {
+    let wave = 9.0 * bloodshot.series.sway(t, 620, 0.0)
+    bloodshot.series.Lion { kin: bloodshot.series.Kin.Lioness, x: 190.0, ground: stand, scale: 0.65, seed: 1 }.draw(mut stage, t)
+    bloodshot.series.Lion { x: 400.0, ground: stand, scale: 0.75, look: bloodshot.series.pt(0.6, 0.0), seed: 2 }.draw(mut stage, t)
+    bloodshot.series.Lion { kin: bloodshot.series.Kin.Cub, x: 575.0, ground: stand, scale: 0.4, look: bloodshot.series.pt(0.8, -0.6), seed: 4 }.draw(mut stage, t)
+    let friend = bloodshot.series.Tomi {
+        x: 750.0, ground: stand, scale: 0.75, faces_left: true, tilt_rad: 0.05, mouth: bloodshot.series.Mouth.Open, open: 0.5
+        hand: bloodshot.series.pt(60.0 + 0.6 * wave, -137.0)
+    }
+    friend.draw(mut stage, t)
+}
+
+// ── Film ───────────────────────────────────────────────────────────────────────
+
+priv fn film() -> bloodshot.Scene<Sheet> fails { bloodshot.Error } {
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat("Tomi")
+    seq.seek(bloodshot.ms(SURPRISE_MS + 500))
+    let _ = seq.beat("Surprise")
+    seq.seek(bloodshot.ms(LION_MS))
+    let _ = seq.beat("Pride")
+    seq.seek(bloodshot.ms(ROAR_MS + 500))
+    let _ = seq.beat("Roar")
+    seq.seek(bloodshot.ms(TOGETHER_MS))
+    let _ = seq.beat("Together")
+    seq.seek(bloodshot.ms(END_MS))
+    bloodshot.Scene<Sheet> {
+        title: "Cast sheet", duration_ns: bloodshot.ms(END_MS), rig: Sheet { stand: STAND_PT }, tl: seq.compile_timeline()?
+        spec: bloodshot.CanvasSpec { shutter_samples: bloodshot.SubSamples(8u8), ..bloodshot.CanvasSpec.hd1080p60() }
+        audio: [], cuts: [bloodshot.ms(LION_MS), bloodshot.ms(TOGETHER_MS)]
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        try { bloodshot.run_cli(film()?) } catch {
+            e => { std.sys.Stdio.eprintln("cast_sheet: ${e.detail}"); 1u8 }
+        }
+    }
+}
