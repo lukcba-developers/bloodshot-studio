@@ -51,6 +51,15 @@ bloodshot.series.Fran { x: 480.0, ground: 470.0, mouth: bloodshot.series.Mouth.O
 bloodshot.series.Lion { kin: bloodshot.series.Kin.Cub, x: 700.0, ground: 470.0, scale: 0.4 }.draw(mut stage, t)
 ```
 
+The 3D cast is built once per film and posed on every frame:
+
+```
+let fran = bloodshot.cast.Fran.build(mut g)?   // in film()
+fran.show(mut stage.scene3d, bloodshot.cast.FranPose { turn: 0.7, lips: bloodshot.cast.Lips.Smile })   // in draw()
+```
+
+`./studio beats fran_3d` shows him from every side.
+
 After changing a character, run `./studio test` and look at `./studio beats cast_sheet`, which shows everyone acting.
 
 ## Learn more

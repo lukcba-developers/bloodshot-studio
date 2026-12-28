@@ -1,0 +1,103 @@
+/// Fran in 3D, from every side, to review the character before the episodes use him.
+/// One scene unit is 40 cm.
+namespace bloodshot.fran_3d
+
+priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+
+// ── Look ───────────────────────────────────────────────────────────────────────
+
+priv const WALL: bloodshot.V3 = bloodshot.V3 { x: 0.72, y: 0.5, z: 0.3 }
+
+// ── Timing ─────────────────────────────────────────────────────────────────────
+
+/// Every view holds for one second.
+priv const VIEW_MS: u64 = 1000
+priv const VIEWS: [str; 8] = ["Front", "Three quarters", "Side", "Back", "Face", "Blink", "Wave", "Surprise"]
+
+// ── Picture ────────────────────────────────────────────────────────────────────
+
+@derive(Copy)
+priv struct Set { fran: bloodshot.cast.Fran, wall: bloodshot.MeshId, card: bloodshot.MeshId }
+
+priv fn pose_of(view: u64, t: f32) -> bloodshot.cast.FranPose {
+    let breath = 0.004 * std.f32.sin(t * 2.4)
+    let calm = bloodshot.cast.FranPose { sink: breath }
+    match view {
+        0 => calm
+        1 => bloodshot.cast.FranPose { turn: 0.7, lips: bloodshot.cast.Lips.Smile, notebook: true, left_hand: v(0.36, 1.12, 0.4), left_shape: bloodshot.cast.Hand.Grip, ..calm }
+        2 => bloodshot.cast.FranPose { turn: 0.5 * std.f32.PI, ..calm }
+        3 => bloodshot.cast.FranPose { turn: 2.7, ..calm }
+        4 => bloodshot.cast.FranPose { turn: 0.18, head_tilt: 0.06, look_x: -0.12, ..calm }
+        5 => bloodshot.cast.FranPose { turn: 0.18, head_tilt: 0.06, lids: 1.0, ..calm }
+        6 => bloodshot.cast.FranPose {
+            turn: -0.2, lean: 0.05, head_tilt: 0.1, brow: 0.4
+            right_hand: v(-0.62, 1.74, 0.14), right_shape: bloodshot.cast.Hand.Open, right_palm: -1.4
+            ..calm
+        }
+        _ => bloodshot.cast.FranPose {
+            turn: 0.25, bow: -0.08, brow: 1.0, lips: bloodshot.cast.Lips.Round, look_y: 0.1
+            left_hand: v(0.66, 1.42, 0.3), left_shape: bloodshot.cast.Hand.Open, right_hand: v(-0.66, 1.42, 0.3), right_shape: bloodshot.cast.Hand.Open
+            hat_shift: v(0.3, 0.5, -0.35), hat_turn: v(-0.5, 0.0, -0.45)
+            ..calm
+        }
+    }
+}
+
+priv fn expose(set: Set, mut s: bloodshot.Scene3D, t: f32) {
+    let view = std.num.min<u64>((t * 1000.0 / VIEW_MS.to_f32()).to_u64(), VIEWS.len - 1)
+    let face = view == 4 || view == 5
+    let eye = if face { v(0.0, 2.3, 7.4) } else { v(0.0, 1.9, 11.6) }
+    let aim = if face { v(0.0, 2.2, 0.0) } else { v(0.0, 1.55, 0.0) }
+    let lens = bloodshot.Camera3D.photograph(eye, aim, eye.z - 0.45, 0.06, 0.1875, 4.0)
+    s.begin_shutter(lens, lens, bloodshot.Trace3D {
+        spp: 32u32, bounces: 6u32, denoise_passes: 3u32, coverage_filter: 0.6
+        environment: v(0.34, 0.32, 0.34), zenith: v(0.2, 0.22, 0.28)
+    })
+    s.instance(set.wall, bloodshot.Transform3D {}, bloodshot.Material3D { albedo: WALL, roughness: 0.95 })
+    set.fran.show(mut s, pose_of(view, t))
+    // A large warm key opens the face, and a low sun behind him draws the outline.
+    s.area_light(set.card, v(3.6, 5.2, 6.4), v(0.0, 1.7, 0.0), v(0.0, 1.0, 0.0), 3.0, 3.0, v(620.0, 540.0, 450.0))
+    s.area_light_onesided(set.card, v(-4.2, 4.6, -2.6), v(0.0, 1.8, 0.0), v(0.0, 1.0, 0.0), 1.6, 2.4, v(420.0, 250.0, 120.0))
+}
+
+impl bloodshot.Painter for Set {
+    fn draw(set: Set, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+        v.stack("studio", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v =>
+            expose(set, mut stage.scene3d, bloodshot.secs(sample.t_ns))
+            stage.set_cinema_grade(bloodshot.gpu.CinemaGrade {
+                log_contrast: 1.12, bloom_threshold: 1.6, bloom_intensity: 0.04, bloom_radius_px: 24.0, star_intensity: 0.0
+                halation_intensity: 0.04, vignette: 0.16, grain: 0.0, grain_seed: 0u32, ca_px: 0.0
+            })
+        }
+    }
+}
+
+// ── Film ───────────────────────────────────────────────────────────────────────
+
+priv fn film() -> bloodshot.Scene<Set> fails { bloodshot.Error } {
+    let g = bloodshot.Geometry3D {}
+    let set = Set {
+        fran: bloodshot.cast.Fran.build(mut g)?
+        wall: g.add(bloodshot.Mesh3D.cyclorama(40.0, 10.0, -7.0, 3.0, 14.0)), card: g.add(bloodshot.Mesh3D.panel())
+    }
+    let seq = bloodshot.Seq.new()
+    let cuts: Vec<u64> = []
+    for i in 0..VIEWS.len {
+        let _ = seq.beat(VIEWS[i])
+        seq.seek(bloodshot.ms((i + 1) * VIEW_MS))
+        if i > 0 { cuts.push(bloodshot.ms(i * VIEW_MS)) }
+    }
+    let end = bloodshot.ms(VIEWS.len * VIEW_MS)
+    bloodshot.Scene<Set> {
+        title: "Fran 3D", duration_ns: end, rig: move set, geometry: move g
+        spec: bloodshot.CanvasSpec.hd1080p60(), tl: seq.compile_timeline()?, audio: [], cuts
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        try { bloodshot.run_cli(film()?) } catch {
+            e => { std.sys.Stdio.eprintln("fran_3d: ${e.detail}"); 1u8 }
+        }
+    }
+}

@@ -1,0 +1,885 @@
+/// Fran, the explorer, in 3D. `Fran.build` models him once; a `FranPose` is plain data and
+/// `Fran.show` puts him in the scene. About 3.2 units tall with the hat, looking along +z.
+/// Left and right are his own: his left is +x.
+namespace bloodshot.cast
+
+// Joints of the standing body, in scene units from the ground point between his feet.
+priv const HIPS: bloodshot.V3 = bloodshot.V3 { x: 0.0, y: 0.9, z: 0.0 }
+priv const HIP: bloodshot.V3 = bloodshot.V3 { x: 0.155, y: 0.84, z: 0.0 }
+priv const SHOULDER: bloodshot.V3 = bloodshot.V3 { x: 0.3, y: 1.4, z: -0.01 }
+priv const NECK_JOINT: bloodshot.V3 = bloodshot.V3 { x: 0.0, y: 1.56, z: 0.0 }
+priv const THIGH: f32 = 0.35
+priv const SHIN: f32 = 0.34
+priv const UPPER_ARM: f32 = 0.29
+priv const FOREARM: f32 = 0.27
+priv const ANKLE_UP: f32 = 0.17
+
+// Parts of the head, from the neck joint.
+priv const CRANIUM: bloodshot.V3 = bloodshot.V3 { x: 0.0, y: 0.66, z: -0.02 }
+priv const CRANIUM_R: f32 = 0.56
+priv const EYE_AT: bloodshot.V3 = bloodshot.V3 { x: 0.215, y: 0.57, z: 0.35 }
+priv const EYE_R: f32 = 0.2
+priv const HAT_AT: bloodshot.V3 = bloodshot.V3 { x: 0.0, y: 0.9, z: -0.05 }
+/// The hat sits tipped back, so the light reaches his face.
+priv const HAT_TIP: f32 = -0.17
+
+@derive(Copy, Eq)
+pub enum Lips { Smile, Grin, Round }
+
+@derive(Copy, Eq)
+pub enum Hand { Relaxed, Open, Point, Grip }
+
+@derive(Copy)
+pub struct FranPose {
+    /// Where he stands, and which way he faces, in radians from +z towards +x.
+    pub at: bloodshot.V3 = bloodshot.V3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub turn: f32 = 0.0
+    /// The body over planted feet: how far it sinks, bows forward, leans to his left and twists.
+    pub sink: f32 = 0.0
+    pub bow: f32 = 0.0
+    pub lean: f32 = 0.0
+    pub twist: f32 = 0.0
+    pub head_yaw: f32 = 0.0
+    pub head_nod: f32 = 0.0
+    pub head_tilt: f32 = 0.0
+    /// Gaze from the middle of the eyes. x is his left, y is up.
+    pub look_x: f32 = 0.0
+    pub look_y: f32 = 0.0
+    /// 0 with the eyes open, 1 with them shut.
+    pub lids: f32 = 0.0
+    /// 1 surprised, 0 calm, -1 worried or straining.
+    pub brow: f32 = 0.0
+    pub lips: Lips = Lips.Grin
+    /// Wrist targets from the ground point, and how far each palm turns around its forearm.
+    pub left_hand: bloodshot.V3 = bloodshot.V3 { x: 0.45, y: 0.9, z: 0.12 }
+    pub right_hand: bloodshot.V3 = bloodshot.V3 { x: -0.45, y: 0.9, z: 0.12 }
+    pub left_palm: f32 = 0.0
+    pub right_palm: f32 = 0.0
+    pub left_shape: Hand = Hand.Relaxed
+    pub right_shape: Hand = Hand.Relaxed
+    /// Foot targets from the ground point.
+    pub left_foot: bloodshot.V3 = bloodshot.V3 { x: 0.18, y: 0.0, z: 0.0 }
+    pub right_foot: bloodshot.V3 = bloodshot.V3 { x: -0.18, y: 0.0, z: 0.0 }
+    /// The hat's own offset and turn, for tipping it or blowing it away.
+    pub hat_shift: bloodshot.V3 = bloodshot.V3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub hat_turn: bloodshot.V3 = bloodshot.V3 { x: 0.0, y: 0.0, z: 0.0 }
+    /// Carries the notebook in his left hand.
+    pub notebook: bool = false
+}
+
+/// The meshes of Fran. Build them once per film.
+@derive(Copy)
+pub struct Fran {
+    smile: bloodshot.MeshId, grin: bloodshot.MeshId, round: bloodshot.MeshId
+    teeth: bloodshot.MeshId, tongue: bloodshot.MeshId
+    eye: bloodshot.MeshId, lid: bloodshot.MeshId, lash: bloodshot.MeshId, brow: bloodshot.MeshId
+    curls: bloodshot.MeshId, crown: bloodshot.MeshId
+    hat: bloodshot.MeshId, band: bloodshot.MeshId
+    shirt: bloodshot.MeshId, pocket: bloodshot.MeshId, buttons: bloodshot.MeshId, scarf: bloodshot.MeshId
+    belt: bloodshot.MeshId, buckle: bloodshot.MeshId, shorts: bloodshot.MeshId, straps: bloodshot.MeshId
+    pack: bloodshot.MeshId, flap: bloodshot.MeshId, bedroll: bloodshot.MeshId, ties: bloodshot.MeshId
+    sleeve: bloodshot.MeshId, upper_arm: bloodshot.MeshId, forearm: bloodshot.MeshId
+    relaxed: bloodshot.MeshId, open: bloodshot.MeshId, point: bloodshot.MeshId, grip: bloodshot.MeshId
+    short_leg: bloodshot.MeshId, thigh: bloodshot.MeshId, shin: bloodshot.MeshId, plaster: bloodshot.MeshId
+    sock: bloodshot.MeshId, boot: bloodshot.MeshId, sole: bloodshot.MeshId, laces: bloodshot.MeshId
+    cover: bloodshot.MeshId, pages: bloodshot.MeshId, wire: bloodshot.MeshId, paw: bloodshot.MeshId
+}
+
+pub fn Fran.build(mut g: bloodshot.Geometry3D) -> Fran fails { bloodshot.Error } {
+    let face_solid = face_ops()
+    let face = face_solid.view_of()
+    let trunk_solid = trunk_ops()
+    let trunk = trunk_solid.view_of()
+    let pack_solid = pack_ops()
+    let leg_solid = shin_ops()
+    let leg = leg_solid.view_of()
+    let shoe_solid = boot_ops()
+    let shoe = shoe_solid.view_of()
+    let iris = Iris {
+        inner: bloodshot.V3.srgb(168u8, 104u8, 52u8), outer: bloodshot.V3.srgb(104u8, 56u8, 26u8), rim: bloodshot.V3.srgb(48u8, 24u8, 14u8)
+        pupil_rad: 0.33, iris_rad: 0.62
+    }
+    Fran {
+        smile: head(mut g, face, Lips.Smile)?, grin: head(mut g, face, Lips.Grin)?, round: head(mut g, face, Lips.Round)?
+        teeth: teeth(mut g, face)?, tongue: tongue(mut g, face)?
+        eye: eyeball(mut g, iris)?, lid: eyelid(mut g)?, lash: lashes(mut g)?, brow: brow(mut g, face)?
+        curls: hair(mut g, false)?, crown: hair(mut g, true)?
+        hat: hat(mut g)?, band: band(mut g)
+        shirt: shirt(mut g, trunk)?, pocket: pocket(mut g, trunk)?, buttons: buttons(mut g, trunk)?, scarf: scarf(mut g, trunk)?
+        belt: belt(mut g, trunk)?, buckle: buckle(mut g, trunk)?, shorts: shorts(mut g)?, straps: straps(mut g, trunk)?
+        pack: pack(mut g, pack_solid.view_of())?, flap: flap(mut g, pack_solid.view_of())?, bedroll: bedroll(mut g)?, ties: ties(mut g)?
+        sleeve: sleeve(mut g)?, upper_arm: upper_arm(mut g)?, forearm: forearm(mut g)?
+        relaxed: hand(mut g, [0.18, 0.22, 0.27, 0.32], 0.4, 0.0)?, open: hand(mut g, [0.02, 0.0, 0.0, 0.03], 0.0, 1.0)?
+        point: hand(mut g, [0.0, 0.9, 0.95, 1.0], 0.9, 0.0)?, grip: hand(mut g, [0.7, 0.74, 0.78, 0.82], 0.5, 0.0)?
+        short_leg: short_leg(mut g)?, thigh: thigh(mut g)?, shin: shin(mut g, leg)?, plaster: plaster(mut g, leg)?
+        sock: sock(mut g, leg)?, boot: boot(mut g, shoe)?, sole: sole(mut g, shoe)?, laces: laces(mut g, shoe)?
+        cover: cover(mut g), pages: g.add(bloodshot.Mesh3D.slab(v(0.33, 0.44, 0.045), 0.006)), wire: wire(mut g)?, paw: paw(mut g)?
+    }
+}
+
+// ── Head ───────────────────────────────────────────────────────────────────────
+
+priv fn face_ops() -> Vec<bloodshot.SdfOp3D> {
+    let ops: Vec<bloodshot.SdfOp3D> = [.Sphere { center: CRANIUM, radius: CRANIUM_R }]
+    for s in [-1.0f32, 1.0f32] { ball(mut ops, v(s * 0.25, 0.41, 0.19), 0.33, 0.26) }
+    ball(mut ops, v(0.0, 0.24, 0.25), 0.18, 0.24)
+    ball(mut ops, v(0.0, 0.37, 0.4), 0.15, 0.2)
+    rod(mut ops, v(0.0, -0.1, -0.02), v(0.0, 0.2, -0.02), 0.165, 0.08)
+    ball(mut ops, v(0.0, 0.485, 0.585), 0.072, 0.05)
+    for s in [-1.0f32, 1.0f32] {
+        ops.push(.Sphere { center: v(s * 0.575, 0.5, -0.05), radius: 0.135 })
+        ops.push(.Sphere { center: v(s * 0.655, 0.51, 0.05), radius: 0.095 })
+        ops.push(.SmoothSubtract { k: 0.04 })
+        ops.push(.SmoothUnion { k: 0.05 })
+    }
+    ops
+}
+
+/// Carves the mouth out of the face.
+priv fn open_mouth(mut ops: Vec<bloodshot.SdfOp3D>, face: [bloodshot.SdfOp3D], lips: Lips) fails { bloodshot.Error } {
+    match lips {
+        .Grin => {
+            // A bowl with its top cut by a larger ball, which lifts the corners.
+            ops.push(.Sphere { center: v(0.0, 0.355, 0.56), radius: 0.165 })
+            ops.push(.Sphere { center: v(0.0, 0.66, 0.6), radius: 0.31 })
+            ops.push(.SmoothSubtract { k: 0.02 })
+            ops.push(.SmoothSubtract { k: 0.025 })
+        }
+        .Round => {
+            ops.push(.Capsule { a: v(0.0, 0.33, 0.62), b: v(0.0, 0.3, 0.42), radius: 0.075 })
+            ops.push(.SmoothSubtract { k: 0.04 })
+        }
+        .Smile => {
+            let last = smile_at(face, 0.0)?
+            ops.push(.Sphere { center: last, radius: 0.012 })
+            for s in [-1.0f32, 1.0f32] {
+                last = smile_at(face, 0.0)?
+                for i in 1..11 {
+                    let next = smile_at(face, s * i.to_f32() / 10.0)?
+                    rod(mut ops, last, next, 0.012, 0.004)
+                    last = next
+                }
+            }
+            ops.push(.SmoothSubtract { k: 0.018 })
+        }
+    }
+}
+
+/// A point of the closed mouth, from his right corner at -1 to his left one at 1.
+priv fn smile_at(face: [bloodshot.SdfOp3D], u: f32) -> bloodshot.V3 fails { bloodshot.Error } {
+    front(face, 0.17 * u, 0.3 + 0.075 * u * u)?
+}
+
+/// How far a direction from the middle of the cranium is inside the hairline. Hair grows above 0.
+priv fn scalp(d: bloodshot.V3) -> f32 {
+    d.y - (-0.12 + 0.56 * soft(0.1, 0.55, d.z) - 0.6 * soft(-0.02, -0.35, d.z))
+}
+
+priv const FRECKLES: [bloodshot.V3; 6] = [
+    bloodshot.V3 { x: 0.13, y: 0.415, z: 0.012 }, bloodshot.V3 { x: 0.19, y: 0.375, z: 0.013 }, bloodshot.V3 { x: 0.215, y: 0.43, z: 0.01 }
+    bloodshot.V3 { x: 0.275, y: 0.395, z: 0.013 }, bloodshot.V3 { x: 0.33, y: 0.435, z: 0.01 }, bloodshot.V3 { x: 0.245, y: 0.335, z: 0.01 }
+]
+
+/// `face` is the head before the mouth was carved; whatever lies under its surface is mouth.
+priv fn head_tint(p: bloodshot.V3, face: [bloodshot.SdfOp3D]) -> bloodshot.V3 fails { bloodshot.Error } {
+    let side = v(p.x.abs(), p.y, p.z)
+    let blush = bloodshot.V3.srgb(226u8, 112u8, 88u8)
+    let tint = skin_tint()
+    tint = lerp(tint, blush, 0.62 * soft(0.2, 0.04, side.sub(v(0.33, 0.37, 0.42)).length()))
+    tint = lerp(tint, blush, 0.45 * soft(0.12, 0.02, p.sub(v(0.0, 0.485, 0.65)).length()))
+    tint = lerp(tint, blush, 0.6 * soft(0.13, 0.06, side.sub(v(0.62, 0.5, 0.0)).length()))
+    if p.z > 0.2 {
+        for spot in FRECKLES {
+            let off = v(side.x - spot.x, p.y - spot.y, 0.0).length()
+            tint = lerp(tint, bloodshot.V3.srgb(160u8, 88u8, 52u8), 0.75 * soft(spot.z + 0.004, spot.z - 0.004, off))
+        }
+    }
+    let d = p.sub(CRANIUM).unit()
+    if p.y > 0.2 && side.sub(v(0.6, 0.5, -0.03)).length() > 0.15 {
+        tint = lerp(tint, bloodshot.V3.srgb(58u8, 33u8, 24u8), soft(0.03, 0.12, scalp(d)))
+    }
+    if p.z > 0.2 {
+        let deep = bloodshot.sdf_eval(face, p)?
+        tint = lerp(tint, bloodshot.V3.srgb(186u8, 74u8, 66u8), soft(-0.002, -0.01, deep))
+        tint = lerp(tint, bloodshot.V3.srgb(92u8, 18u8, 24u8), soft(-0.012, -0.035, deep))
+    }
+    tint
+}
+
+priv fn head(mut g: bloodshot.Geometry3D, face: [bloodshot.SdfOp3D], lips: Lips) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let ops = Vec.with_capacity<bloodshot.SdfOp3D>(face.len + 48)
+    for op in face { ops.push(op) }
+    open_mouth(mut ops, face, lips)?
+    let mesh = solid(ops.view_of(), v(-0.76, -0.14, -0.64), v(0.76, 1.26, 0.72), 0.0092)?
+    let paint = Vec.with_capacity<bloodshot.Paint3D>(mesh.positions.len())
+    for p in mesh.positions { paint.push(bloodshot.Paint3D { tint: head_tint(p, face)?, source: p }) }
+    g.painted_mesh(move mesh, paint.view_of())?
+}
+
+/// Two front teeth with the gap of a seven-year-old.
+priv fn teeth(mut g: bloodshot.Geometry3D, face: [bloodshot.SdfOp3D]) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let z = front(face, 0.0, 0.33)?.z - 0.045
+    let ops: Vec<bloodshot.SdfOp3D> = [
+        .Box { center: v(-0.05, 0.328, z), half: v(0.026, 0.032, 0.006), radius: 0.013 }
+        .Box { center: v(0.05, 0.328, z), half: v(0.026, 0.032, 0.006), radius: 0.013 }
+        .Union
+    ]
+    g.add(solid(ops.view_of(), v(-0.12, 0.26, z - 0.04), v(0.12, 0.4, z + 0.04), 0.004)?)
+}
+
+priv fn tongue(mut g: bloodshot.Geometry3D, face: [bloodshot.SdfOp3D]) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let z = front(face, 0.0, 0.25)?.z - 0.125
+    let ops: Vec<bloodshot.SdfOp3D> = [.Sphere { center: v(-0.032, 0.205, z), radius: 0.062 }]
+    ball(mut ops, v(0.032, 0.205, z), 0.062, 0.03)
+    g.add(solid(ops.view_of(), v(-0.12, 0.12, z - 0.09), v(0.12, 0.3, z + 0.09), 0.006)?)
+}
+
+/// His left eyebrow, resting on the forehead.
+priv fn brow(mut g: bloodshot.Geometry3D, face: [bloodshot.SdfOp3D]) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let knots: Vec<bloodshot.Sweep3D> = []
+    for i in 0..17 {
+        let u = i.to_f32() / 16.0
+        let at = front(face, 0.095 + 0.235 * u, 0.815 + 0.045 * std.f32.sin(std.f32.PI * (0.12 + 0.7 * u)) - 0.03 * u)?
+        let full = std.f32.sqrt(std.num.max<f32>(1.0 - std.f32.pow((2.0 * u - 1.0).abs(), 5.0), 0.005))
+        knots.push(bloodshot.section3d(at, 0.031 * full * (1.0 - 0.4 * u), 0.02 * full))
+    }
+    let mesh = bloodshot.Mesh3D {}
+    mesh.sweep(knots.view_of(), v(0.0, 1.0, 0.0), 20, 5)
+    g.add(move mesh)
+}
+
+/// The curls under the hat's brim, or with `crown` the ones the hat hides.
+priv fn hair(mut g: bloodshot.Geometry3D, crown: bool) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let groom = bloodshot.Groom3D { breakup: 0.15 }
+    let hat = bloodshot.Transform3D {}.pitch(HAT_TIP)
+    let total: u64 = 760
+    for i in 0..total {
+        let k = i.to_f32()
+        let y = 1.0 - 2.0 * (k + 0.5) / total.to_f32()
+        let a = k * 2.39996 + 0.5 * hash(k)
+        let flat = std.f32.sqrt(1.0 - y * y)
+        let d = v(flat * std.f32.sin(a), y, flat * std.f32.cos(a))
+        let root = CRANIUM.add(d.mul(CRANIUM_R - 0.01))
+        if scalp(d) < 0.0 || v(root.x.abs(), root.y, root.z).sub(v(0.58, 0.5, -0.03)).length() < 0.17 { continue }
+        // The fringe shows below the brim, swept to both sides of the forehead.
+        let fringe = soft(0.15, 0.45, d.z)
+        if (root.sub(HAT_AT).dot(hat.y) > -0.06 + 0.06 * fringe) != crown { continue }
+        let stray = v(hash(k + 3.0) - 0.5, 0.5 * hash(k + 5.0) - 0.25, hash(k + 9.0) - 0.5)
+        let swept = v(if d.x < 0.06 { -1.0 } else { 1.0 }, -0.2, 0.5)
+        let nape = soft(-0.3, -0.6, d.y)
+        curl(mut groom, Curl {
+            root, dir: lerp(d.add(stray.mul(0.9)), swept, if crown { 0.0 } else { 0.8 * fringe }), pull: v(0.0, -0.8 + 0.5 * fringe, 0.0)
+            length: (0.24 + 0.1 * hash(k + 13.0)) * (1.0 - 0.45 * fringe) * (1.0 - 0.5 * nape)
+            coil: 0.036 + 0.014 * hash(k + 17.0), turns: 1.4 + 0.7 * hash(k + 21.0), width: 0.034
+            seed: 3000 + i.to_u32(), count: 90, hair: 0.0032
+        })?
+    }
+    g.groom(move groom)?
+}
+
+// ── Hat ────────────────────────────────────────────────────────────────────────
+
+/// Radius of the crown of the hat at height `y`.
+priv fn crown_radius(y: f32) -> f32 {
+    let u = ui.clamp01(y / 0.46)
+    0.575 * std.f32.sqrt(std.num.max<f32>(1.0 - std.f32.pow(u, 3.6), 0.0)) * (1.0 - 0.08 * u)
+}
+
+/// Bends whatever was turned on the lathe into the shape of a worn straw hat.
+priv fn shape_hat(p: bloodshot.V3) -> bloodshot.V3 {
+    let r = v(p.x, 0.0, p.z).length()
+    if r < 0.0001 { return v(p.x, p.y - 0.06, p.z) }
+    let side = (p.x * p.x - p.z * p.z) / (r * r)
+    let brim = soft(0.58, 1.02, r)
+    let high = soft(0.22, 0.44, p.y)
+    let crease = 0.075 * high * std.f32.exp(-(p.x * p.x) / 0.02) * soft(0.52, 0.3, r)
+    let pinch = 1.0 - 0.16 * high * soft(0.0, 0.4, p.z)
+    let wobble = 0.018 * (noise(p.x * 2.3 + 9.0, 1.0, p.z * 2.3 + 4.0) - 0.5)
+    v(p.x * pinch, p.y + brim * (0.1 * side - 0.02 + 2.0 * wobble) - crease, p.z)
+}
+
+priv fn bend_hat(mut mesh: bloodshot.Mesh3D) {
+    for i in 0..mesh.positions.len() { mesh.positions[i] = shape_hat(mesh.positions[i]) }
+    bloodshot.mesh_recompute_normals(mut mesh)
+}
+
+/// Straw braid sewn in rings, walked down the inside and back over the outside.
+priv fn hat(mut g: bloodshot.Geometry3D) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let line: Vec<bloodshot.V3> = []
+    for i in 0..91 {
+        let u = i.to_f32() / 90.0
+        let y = 0.46 * (1.0 - u * u)
+        line.push(v(crown_radius(y), y, 0.0))
+    }
+    for i in 1..91 { line.push(v(0.575 + 0.47 * i.to_f32() / 90.0, 0.0, 0.0)) }
+    let path: Vec<bloodshot.Profile3D> = []
+    for p in line { path.push(bloodshot.profile3d(p.x, p.y - 0.012)) }
+    let n = line.len()
+    let run: f32 = 0.0
+    for k in 0..n {
+        let i = n - 1 - k
+        let p = line[i]
+        let lo = line[if i == 0 { 0u64 } else { i - 1 }]
+        let hi = line[std.num.min<u64>(i + 1, n - 1)]
+        if k > 0 { run += p.sub(line[i + 1]).length() }
+        let along = hi.sub(lo).unit()
+        let ridge = 0.012 + 0.011 * std.f32.sqrt(std.f32.sin(std.f32.PI * run / BRAID).abs())
+        let at = p.add(v(-along.y, along.x, 0.0).mul(ridge))
+        path.push(bloodshot.profile3d(if i == 0 { 0.0 } else { std.num.max<f32>(at.x, 0.0001) }, at.y))
+    }
+    let mesh = bloodshot.Mesh3D.lathe(path.view_of(), 320)
+    let light = bloodshot.V3.srgb(240u8, 212u8, 156u8)
+    let dark = bloodshot.V3.srgb(196u8, 152u8, 92u8)
+    let paint = Vec.with_capacity<bloodshot.Paint3D>(mesh.positions.len())
+    for p in mesh.positions {
+        let r = v(p.x, 0.0, p.z).length()
+        let ring = std.f32.floor((r + 1.3 * p.y) / BRAID)
+        let turn = std.f32.atan2(p.x, p.z) * 26.0 + 1.7 * ring
+        let straw = 0.65 * hash(std.f32.floor(turn) + 53.0 * ring) + 0.35 * hash(ring * 7.0)
+        paint.push(bloodshot.Paint3D { tint: lerp(light, dark, 0.75 * straw), source: p })
+    }
+    bend_hat(mut mesh)
+    g.painted_mesh(move mesh, paint.view_of())?
+}
+
+/// Width of one straw braid.
+priv const BRAID: f32 = 0.05
+
+/// Red ribbon around the crown.
+priv fn band(mut g: bloodshot.Geometry3D) -> bloodshot.MeshId {
+    let path: Vec<bloodshot.Profile3D> = []
+    for i in 0..13 {
+        let y = 0.012 + 0.125 * i.to_f32() / 12.0
+        path.push(bloodshot.profile3d(crown_radius(y) + 0.03 + 0.004 * std.f32.sin(std.f32.PI * i.to_f32() / 12.0), y))
+    }
+    path.push(bloodshot.profile3d(crown_radius(0.137) - 0.01, 0.137))
+    path.push(bloodshot.profile3d(crown_radius(0.012) - 0.01, 0.012))
+    path.push(path[0])
+    let mesh = bloodshot.Mesh3D.lathe(path.view_of(), 240)
+    bend_hat(mut mesh)
+    g.add(move mesh)
+}
+
+// ── Clothes and gear ───────────────────────────────────────────────────────────
+
+priv fn trunk_ops() -> Vec<bloodshot.SdfOp3D> {
+    let ops: Vec<bloodshot.SdfOp3D> = [.Sphere { center: v(0.0, 1.1, 0.03), radius: 0.31 }]
+    ball(mut ops, v(0.0, 1.28, 0.0), 0.27, 0.25)
+    ball(mut ops, v(0.0, 0.97, 0.01), 0.3, 0.2)
+    rod(mut ops, v(-0.2, 1.37, -0.01), v(0.2, 1.37, -0.01), 0.125, 0.14)
+    rod(mut ops, v(0.0, 1.4, 0.0), v(0.0, 1.56, 0.0), 0.15, 0.1)
+    ops
+}
+
+priv fn above(y: f32) -> bloodshot.SdfOp3D { .Plane { point: v(0.0, y, 0.0), normal: v(0.0, -1.0, 0.0) } }
+
+priv fn below(y: f32) -> bloodshot.SdfOp3D { .Plane { point: v(0.0, y, 0.0), normal: v(0.0, 1.0, 0.0) } }
+
+priv fn block(x: f32, y: f32, z: f32, half: bloodshot.V3) -> bloodshot.SdfOp3D { .Box { center: v(x, y, z), half, radius: 0.0 } }
+
+priv fn shirt(mut g: bloodshot.Geometry3D, trunk: [bloodshot.SdfOp3D]) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let ops = layer(trunk, 0.0, [above(0.9), below(1.5), .Intersect])
+    let mesh = solid(ops.view_of(), v(-0.4, 0.85, -0.36), v(0.4, 1.56, 0.42), 0.0075)?
+    crumple(mut mesh, 0.013, v(0.12, 0.07, 0.12))
+    g.add(move mesh)
+}
+
+/// Pocket on the left of his chest.
+priv fn pocket(mut g: bloodshot.Geometry3D, trunk: [bloodshot.SdfOp3D]) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let ops = layer(trunk, 0.014, [.Box { center: v(0.125, 1.1, 0.3), half: v(0.045, 0.045, 0.2), radius: 0.015 }])
+    for op in layer(trunk, 0.022, [.Box { center: v(0.125, 1.15, 0.3), half: v(0.052, 0.012, 0.2), radius: 0.01 }]) { ops.push(op) }
+    ops.push(.Union)
+    g.add(solid(ops.view_of(), v(0.03, 1.0, 0.1), v(0.22, 1.2, 0.42), 0.004)?)
+}
+
+priv fn buttons(mut g: bloodshot.Geometry3D, trunk: [bloodshot.SdfOp3D]) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let ops: Vec<bloodshot.SdfOp3D> = []
+    for y in [1.11f32, 1.02f32] {
+        let at = front(trunk, 0.0, y)?
+        ops.push(.Cylinder { a: at.sub(v(0.0, 0.0, 0.01)), b: at.add(v(0.0, 0.0, 0.012)), radius: 0.019 })
+        ops.push(.Round { radius: 0.004 })
+        if ops.len() > 2 { ops.push(.Union) }
+    }
+    g.add(solid(ops.view_of(), v(-0.04, 0.97, 0.2), v(0.04, 1.16, 0.42), 0.004)?)
+}
+
+/// Neckerchief: a triangle over the chest, rolled around the neck.
+priv fn scarf(mut g: bloodshot.Geometry3D, trunk: [bloodshot.SdfOp3D]) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let tip = v(0.0, 1.13, 0.0)
+    let ops = layer(trunk, 0.042, [
+        .Plane { point: tip, normal: v(0.72, -0.7, 0.0) }
+        .Plane { point: tip, normal: v(-0.72, -0.7, 0.0) }
+        .SmoothIntersect { k: 0.03 }
+        below(1.5)
+        .Intersect
+    ])
+    ops.push(.Torus { center: v(0.0, 1.5, 0.015), axis: v(0.0, 1.0, 0.22), major: 0.182, minor: 0.048 })
+    ops.push(.SmoothUnion { k: 0.04 })
+    let mesh = solid(ops.view_of(), v(-0.42, 1.08, -0.4), v(0.42, 1.64, 0.44), 0.0075)?
+    crumple(mut mesh, 0.009, v(0.09, 0.2, 0.09))
+    let teal = bloodshot.V3.srgb(38u8, 166u8, 154u8)
+    let cream = bloodshot.V3.srgb(244u8, 234u8, 212u8)
+    let paint = Vec.with_capacity<bloodshot.Paint3D>(mesh.positions.len())
+    for p in mesh.positions {
+        let edge = 0.717 * (p.y - tip.y) - 0.717 * p.x.abs()
+        let stripe = soft(0.03, 0.036, edge) * soft(0.056, 0.05, edge) * soft(1.45, 1.43, p.y)
+        paint.push(bloodshot.Paint3D { tint: lerp(teal, cream, stripe), source: p })
+    }
+    g.painted_mesh(move mesh, paint.view_of())?
+}
+
+priv fn belt(mut g: bloodshot.Geometry3D, trunk: [bloodshot.SdfOp3D]) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let ops = layer(trunk, 0.024, [block(0.0, 0.925, 0.0, v(1.0, 0.042, 1.0))])
+    g.add(solid(ops.view_of(), v(-0.4, 0.86, -0.4), v(0.4, 0.99, 0.42), 0.007)?)
+}
+
+priv fn buckle(mut g: bloodshot.Geometry3D, trunk: [bloodshot.SdfOp3D]) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let z = front(trunk, 0.0, 0.925)?.z + 0.03
+    let ops: Vec<bloodshot.SdfOp3D> = [
+        .Box { center: v(0.0, 0.925, z), half: v(0.048, 0.04, 0.006), radius: 0.012 }
+        .Box { center: v(0.0, 0.925, z), half: v(0.026, 0.02, 0.05), radius: 0.008 }
+        .SmoothSubtract { k: 0.01 }
+        .Capsule { a: v(-0.055, 0.925, z + 0.012), b: v(0.012, 0.925, z + 0.014), radius: 0.008 }
+        .Union
+    ]
+    g.add(solid(ops.view_of(), v(-0.08, 0.86, z - 0.04), v(0.08, 0.99, z + 0.04), 0.0035)?)
+}
+
+priv fn shorts(mut g: bloodshot.Geometry3D) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let ops: Vec<bloodshot.SdfOp3D> = [.Sphere { center: v(0.0, 0.92, 0.01), radius: 0.3 }]
+    for s in [-1.0f32, 1.0f32] { ball(mut ops, v(s * 0.13, 0.83, 0.0), 0.19, 0.12) }
+    ops.push(below(0.94))
+    ops.push(.SmoothIntersect { k: 0.02 })
+    let mesh = solid(ops.view_of(), v(-0.38, 0.56, -0.36), v(0.38, 0.98, 0.38), 0.009)?
+    crumple(mut mesh, 0.007, v(0.1, 0.12, 0.1))
+    g.add(move mesh)
+}
+
+/// The straps of the backpack, over both shoulders.
+priv fn straps(mut g: bloodshot.Geometry3D, trunk: [bloodshot.SdfOp3D]) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let half = v(0.034, 0.3, 1.0)
+    let ops = layer(trunk, 0.026, [block(-0.225, 1.32, 0.0, half), block(0.225, 1.32, 0.0, half), .Union])
+    g.add(solid(ops.view_of(), v(-0.3, 0.98, -0.4), v(0.3, 1.66, 0.42), 0.0065)?)
+}
+
+priv fn pack_ops() -> Vec<bloodshot.SdfOp3D> {
+    [
+        .Box { center: v(0.0, 1.15, -0.46), half: v(0.2, 0.24, 0.09), radius: 0.09 }
+        .Box { center: v(0.0, 1.0, -0.64), half: v(0.13, 0.08, 0.03), radius: 0.05 }
+        .SmoothUnion { k: 0.02 }
+    ]
+}
+
+priv fn pack(mut g: bloodshot.Geometry3D, solid_pack: [bloodshot.SdfOp3D]) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let mesh = solid(solid_pack, v(-0.34, 0.78, -0.76), v(0.34, 1.52, -0.24), 0.008)?
+    crumple(mut mesh, 0.009, v(0.14, 0.14, 0.14))
+    let paint = Vec.with_capacity<bloodshot.Paint3D>(mesh.positions.len())
+    for p in mesh.positions {
+        let front_pocket = soft(-0.645, -0.665, p.z)
+        paint.push(bloodshot.Paint3D { tint: lerp(bloodshot.V3.srgb(240u8, 170u8, 48u8), bloodshot.V3.srgb(206u8, 132u8, 34u8), front_pocket), source: p })
+    }
+    g.painted_mesh(move mesh, paint.view_of())?
+}
+
+priv fn flap(mut g: bloodshot.Geometry3D, solid_pack: [bloodshot.SdfOp3D]) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let ops = layer(solid_pack, 0.02, [block(0.0, 1.46, -0.5, v(0.6, 0.2, 0.6))])
+    let mesh = solid(ops.view_of(), v(-0.36, 1.22, -0.78), v(0.36, 1.54, -0.22), 0.008)?
+    crumple(mut mesh, 0.007, v(0.12, 0.12, 0.12))
+    g.add(move mesh)
+}
+
+priv const ROLL: bloodshot.V3 = bloodshot.V3 { x: 0.36, y: 1.615, z: -0.46 }
+
+/// Sleeping mat rolled on top of the backpack.
+priv fn bedroll(mut g: bloodshot.Geometry3D) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let ops: Vec<bloodshot.SdfOp3D> = [
+        .Cylinder { a: v(-ROLL.x, ROLL.y, ROLL.z), b: ROLL, radius: 0.1 }
+        .Round { radius: 0.018 }
+    ]
+    let mesh = solid(ops.view_of(), v(-0.41, 1.46, -0.61), v(0.41, 1.77, -0.31), 0.007)?
+    let teal = bloodshot.V3.srgb(38u8, 150u8, 142u8)
+    let dark = bloodshot.V3.srgb(16u8, 78u8, 76u8)
+    let paint = Vec.with_capacity<bloodshot.Paint3D>(mesh.positions.len())
+    for p in mesh.positions {
+        let y = p.y - ROLL.y
+        let z = p.z - ROLL.z
+        let spiral = std.f32.sin(std.f32.TAU * v(0.0, y, z).length() / 0.034 + std.f32.atan2(y, z))
+        paint.push(bloodshot.Paint3D { tint: lerp(teal, dark, soft(0.366, 0.372, p.x.abs()) * soft(0.2, 0.8, spiral)), source: p })
+    }
+    crumple(mut mesh, 0.004, v(0.1, 0.1, 0.1))
+    g.painted_mesh(move mesh, paint.view_of())?
+}
+
+/// Leather: two ties around the bedroll and two that close the flap.
+priv fn ties(mut g: bloodshot.Geometry3D) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let half = v(0.02, 0.24, 0.6)
+    let ops = layer(pack_ops().view_of(), 0.032, [block(-0.13, 1.32, -0.5, half), block(0.13, 1.32, -0.5, half), .Union])
+    for x in [-0.2f32, 0.2f32] {
+        ops.push(.Torus { center: v(x, ROLL.y, ROLL.z), axis: v(1.0, 0.0, 0.0), major: 0.12, minor: 0.014 })
+        ops.push(.Union)
+    }
+    g.add(solid(ops.view_of(), v(-0.24, 1.04, -0.8), v(0.24, 1.78, -0.2), 0.0065)?)
+}
+
+// ── Limbs, hanging from their joint along -y ───────────────────────────────────
+
+priv fn skin_tint() -> bloodshot.V3 { bloodshot.V3.srgb(226u8, 160u8, 114u8) }
+
+priv fn sleeve(mut g: bloodshot.Geometry3D) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let ops: Vec<bloodshot.SdfOp3D> = [.Capsule { a: v(0.0, 0.0, 0.0), b: v(0.0, -0.1, 0.0), radius: 0.122 }]
+    ops.push(.Cylinder { a: v(0.0, -0.06, 0.0), b: v(0.0, -0.19, 0.0), radius: 0.127 })
+    ops.push(.SmoothUnion { k: 0.05 })
+    ops.push(.Cylinder { a: v(0.0, -0.14, 0.0), b: v(0.0, -0.4, 0.0), radius: 0.104 })
+    ops.push(.SmoothSubtract { k: 0.015 })
+    ops.push(.Torus { center: v(0.0, -0.187, 0.0), axis: v(0.0, 1.0, 0.0), major: 0.119, minor: 0.014 })
+    ops.push(.SmoothUnion { k: 0.01 })
+    let mesh = solid(ops.view_of(), v(-0.17, -0.23, -0.17), v(0.17, 0.15, 0.17), 0.0065)?
+    crumple(mut mesh, 0.007, v(0.09, 0.07, 0.09))
+    g.add(move mesh)
+}
+
+priv fn upper_arm(mut g: bloodshot.Geometry3D) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let ops: Vec<bloodshot.SdfOp3D> = [.Capsule { a: v(0.0, -0.06, 0.0), b: v(0.0, -UPPER_ARM, 0.0), radius: 0.077 }]
+    g.add(solid(ops.view_of(), v(-0.1, -0.4, -0.1), v(0.1, 0.05, 0.1), 0.007)?)
+}
+
+priv fn forearm(mut g: bloodshot.Geometry3D) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let ops: Vec<bloodshot.SdfOp3D> = [.Capsule { a: v(0.0, 0.0, 0.0), b: v(0.0, -FOREARM, 0.0), radius: 0.064 }]
+    ball(mut ops, v(0.0, -0.05, 0.0), 0.081, 0.12)
+    g.add(solid(ops.view_of(), v(-0.12, -0.36, -0.12), v(0.12, 0.12, 0.12), 0.007)?)
+}
+
+/// His left hand: palm towards -x, thumb towards +z. Each finger curls from 0, straight, to 1, shut.
+priv fn hand(mut g: bloodshot.Geometry3D, curls: [f32; 4], thumb: f32, spread: f32) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let ops: Vec<bloodshot.SdfOp3D> = [.Capsule { a: v(0.0, 0.0, 0.0), b: v(0.0, -0.06, 0.0), radius: 0.058 }]
+    rod(mut ops, v(0.0, -0.07, -0.04), v(0.0, -0.07, 0.042), 0.052, 0.05)
+    rod(mut ops, v(0.0, -0.12, -0.05), v(0.0, -0.12, 0.052), 0.04, 0.05)
+    let lengths = [0.112f32, 0.124f32, 0.114f32, 0.09f32]
+    for i in 0..4 {
+        let row = 1.5 - i.to_f32()
+        let at = v(0.0, -0.135, 0.042 * row)
+        let angle: f32 = 0.04
+        for _ in 0..3 {
+            angle += 1.3 * curls[i]
+            let dir = v(-std.f32.sin(angle), -std.f32.cos(angle), 0.26 * spread * row)
+            let next = at.add(dir.unit().mul(lengths[i] / 3.0))
+            rod(mut ops, at, next, 0.0265, 0.007)
+            at = next
+        }
+    }
+    let knuckle = v(-0.005, -0.055, 0.065)
+    let first = knuckle.add(lerp(v(0.0, -0.5, 0.86), v(-0.5, -0.84, 0.1), thumb).unit().mul(0.066))
+    let last = first.add(lerp(v(0.0, -0.75, 0.66), v(-0.78, -0.5, -0.36), thumb).unit().mul(0.056))
+    rod(mut ops, knuckle, first, 0.032, 0.025)
+    rod(mut ops, first, last, 0.029, 0.01)
+    g.add(solid(ops.view_of(), v(-0.19, -0.31, -0.16), v(0.08, 0.08, 0.22), 0.0052)?)
+}
+
+/// Leg of the shorts, open at the hem.
+priv fn short_leg(mut g: bloodshot.Geometry3D) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let ops: Vec<bloodshot.SdfOp3D> = [.Sphere { center: v(0.0, -0.01, 0.0), radius: 0.172 }]
+    ops.push(.Cylinder { a: v(0.0, -0.02, 0.0), b: v(0.0, -0.215, 0.0), radius: 0.168 })
+    ops.push(.SmoothUnion { k: 0.05 })
+    ops.push(.Cylinder { a: v(0.0, -0.15, 0.0), b: v(0.0, -0.4, 0.0), radius: 0.143 })
+    ops.push(.SmoothSubtract { k: 0.015 })
+    ops.push(.Torus { center: v(0.0, -0.205, 0.0), axis: v(0.0, 1.0, 0.0), major: 0.16, minor: 0.018 })
+    ops.push(.SmoothUnion { k: 0.008 })
+    let mesh = solid(ops.view_of(), v(-0.22, -0.26, -0.22), v(0.22, 0.2, 0.22), 0.0075)?
+    crumple(mut mesh, 0.007, v(0.11, 0.09, 0.11))
+    g.add(move mesh)
+}
+
+priv fn thigh(mut g: bloodshot.Geometry3D) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let ops: Vec<bloodshot.SdfOp3D> = [.Capsule { a: v(0.0, -0.08, 0.0), b: v(0.0, -THIGH, 0.0), radius: 0.102 }]
+    g.add(solid(ops.view_of(), v(-0.13, -0.48, -0.13), v(0.13, 0.05, 0.13), 0.008)?)
+}
+
+priv fn shin_ops() -> Vec<bloodshot.SdfOp3D> {
+    let ops: Vec<bloodshot.SdfOp3D> = [.Capsule { a: v(0.0, 0.0, 0.0), b: v(0.0, -SHIN, 0.0), radius: 0.084 }]
+    ball(mut ops, v(0.0, -0.005, 0.014), 0.1, 0.06)
+    ball(mut ops, v(0.0, -0.13, -0.022), 0.094, 0.08)
+    ops
+}
+
+priv fn shin(mut g: bloodshot.Geometry3D, leg: [bloodshot.SdfOp3D]) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let mesh = solid(leg, v(-0.14, -0.46, -0.16), v(0.14, 0.14, 0.16), 0.008)?
+    let paint = Vec.with_capacity<bloodshot.Paint3D>(mesh.positions.len())
+    for p in mesh.positions {
+        let rosy = 0.4 * soft(0.1, 0.03, p.sub(v(0.0, -0.01, 0.11)).length())
+        paint.push(bloodshot.Paint3D { tint: lerp(skin_tint(), bloodshot.V3.srgb(222u8, 112u8, 86u8), rosy), source: p })
+    }
+    g.painted_mesh(move mesh, paint.view_of())?
+}
+
+/// The plaster on his left knee is part of who he is.
+priv fn plaster(mut g: bloodshot.Geometry3D, leg: [bloodshot.SdfOp3D]) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let ops = layer(leg, 0.009, [.Capsule { a: v(-0.055, -0.045, 0.1), b: v(0.055, 0.0, 0.1), radius: 0.032 }])
+    let mesh = solid(ops.view_of(), v(-0.12, -0.1, 0.0), v(0.12, 0.06, 0.16), 0.0035)?
+    let paint = Vec.with_capacity<bloodshot.Paint3D>(mesh.positions.len())
+    for p in mesh.positions {
+        let pad = soft(0.036, 0.031, p.x.abs())
+        paint.push(bloodshot.Paint3D { tint: lerp(bloodshot.V3.srgb(238u8, 206u8, 166u8), bloodshot.V3.srgb(255u8, 246u8, 228u8), pad), source: p })
+    }
+    g.painted_mesh(move mesh, paint.view_of())?
+}
+
+priv fn sock(mut g: bloodshot.Geometry3D, leg: [bloodshot.SdfOp3D]) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let ops = layer(leg, 0.014, [block(0.0, -0.29, 0.0, v(0.3, 0.09, 0.3))])
+    ops.push(.Torus { center: v(0.0, -0.21, -0.014), axis: v(0.0, 1.0, 0.0), major: 0.098, minor: 0.024 })
+    ops.push(.SmoothUnion { k: 0.02 })
+    let mesh = solid(ops.view_of(), v(-0.16, -0.46, -0.18), v(0.16, -0.14, 0.16), 0.0055)?
+    for i in 0..mesh.positions.len() {
+        let p = mesh.positions[i]
+        let rib = std.f32.cos(24.0 * std.f32.atan2(p.x, p.z + 0.012))
+        mesh.positions[i] = p.add(mesh.normals[i].mul(0.0045 * rib))
+    }
+    bloodshot.mesh_recompute_normals(mut mesh)
+    g.add(move mesh)
+}
+
+/// Boot from the ankle joint. The ground is `ANKLE_UP` below.
+priv fn boot_ops() -> Vec<bloodshot.SdfOp3D> {
+    let ops: Vec<bloodshot.SdfOp3D> = [.Capsule { a: v(0.0, -0.06, -0.035), b: v(0.0, -0.075, 0.13), radius: 0.1 }]
+    ball(mut ops, v(0.0, -0.068, 0.185), 0.116, 0.08)
+    rod(mut ops, v(0.0, -0.03, -0.018), v(0.0, 0.03, -0.018), 0.13, 0.06)
+    ops.push(below(0.075))
+    ops.push(.SmoothIntersect { k: 0.02 })
+    ops.push(.Torus { center: v(0.0, 0.07, -0.018), axis: v(0.0, 1.0, 0.0), major: 0.114, minor: 0.027 })
+    ops.push(.SmoothUnion { k: 0.012 })
+    ops.push(above(-0.145))
+    ops.push(.SmoothIntersect { k: 0.02 })
+    ops
+}
+
+priv fn boot(mut g: bloodshot.Geometry3D, shoe: [bloodshot.SdfOp3D]) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let mesh = solid(shoe, v(-0.18, -0.17, -0.2), v(0.18, 0.2, 0.34), 0.0065)?
+    let leather = bloodshot.V3.srgb(136u8, 82u8, 48u8)
+    let cap = bloodshot.V3.srgb(96u8, 54u8, 32u8)
+    let paint = Vec.with_capacity<bloodshot.Paint3D>(mesh.positions.len())
+    for p in mesh.positions {
+        let toe = soft(0.186, 0.194, p.z - 0.25 * p.y)
+        let cuff = soft(0.052, 0.06, p.y)
+        paint.push(bloodshot.Paint3D { tint: lerp(leather, cap, std.num.max<f32>(toe, cuff)), source: p })
+    }
+    crumple(mut mesh, 0.003, v(0.06, 0.05, 0.05))
+    g.painted_mesh(move mesh, paint.view_of())?
+}
+
+priv fn sole(mut g: bloodshot.Geometry3D, shoe: [bloodshot.SdfOp3D]) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let ops = layer(shoe, 0.017, [block(0.0, -0.148, 0.0, v(1.0, 0.024, 1.0))])
+    g.add(solid(ops.view_of(), v(-0.18, -0.19, -0.2), v(0.18, -0.1, 0.36), 0.0065)?)
+}
+
+priv fn laces(mut g: bloodshot.Geometry3D, shoe: [bloodshot.SdfOp3D]) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let ops: Vec<bloodshot.SdfOp3D> = []
+    for i in 0..3 {
+        let up = 0.05 - 0.034 * i.to_f32()
+        for s in [-1.0f32, 1.0f32] {
+            let last = instep(shoe, -0.05 * s, up)?
+            for j in 1..6 {
+                let u = j.to_f32() / 5.0
+                let next = instep(shoe, 0.05 * s * (2.0 * u - 1.0), up - 0.034 * u)?
+                ops.push(.Capsule { a: last, b: next, radius: 0.0095 })
+                if ops.len() > 1 { ops.push(.Union) }
+                last = next
+            }
+        }
+    }
+    g.add(solid(ops.view_of(), v(-0.08, -0.12, 0.0), v(0.08, 0.12, 0.24), 0.004)?)
+}
+
+/// Where a lace rests: the boot met from the front and above.
+priv fn instep(shoe: [bloodshot.SdfOp3D], x: f32, up: f32) -> bloodshot.V3 fails { bloodshot.Error } {
+    let slope = v(0.0, 0.6, 0.8)
+    meet(shoe, v(x, up, 0.1 - 1.1 * (up - 0.05)).add(slope.mul(0.5)), slope.mul(-1.0))?
+}
+
+// ── Notebook ───────────────────────────────────────────────────────────────────
+
+priv fn cover(mut g: bloodshot.Geometry3D) -> bloodshot.MeshId {
+    let size = v(0.35, 0.46, 0.012)
+    let book = bloodshot.Mesh3D.slab(size, 0.005)
+    let back = bloodshot.Mesh3D.slab(size, 0.005)
+    bloodshot.mesh_transform(mut book, bloodshot.Transform3D.at(v(0.0, 0.0, 0.03)))
+    bloodshot.mesh_transform(mut back, bloodshot.Transform3D.at(v(0.0, 0.0, -0.03)))
+    bloodshot.mesh_append(mut book, back)
+    g.add(move book)
+}
+
+priv fn wire(mut g: bloodshot.Geometry3D) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let ops: Vec<bloodshot.SdfOp3D> = []
+    for i in 0..9 {
+        ops.push(.Torus { center: v(-0.165, -0.18 + 0.045 * i.to_f32(), 0.0), axis: v(0.0, 1.0, 0.12), major: 0.042, minor: 0.006 })
+        if i > 0 { ops.push(.Union) }
+    }
+    g.add(solid(ops.view_of(), v(-0.23, -0.21, -0.06), v(-0.1, 0.21, 0.06), 0.004)?)
+}
+
+/// Paw print on the front cover, which faces -z.
+priv fn paw(mut g: bloodshot.Geometry3D) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let ops: Vec<bloodshot.SdfOp3D> = [.Capsule { a: v(-0.018, -0.045, -0.02), b: v(0.018, -0.045, -0.02), radius: 0.045 }]
+    ball(mut ops, v(0.0, -0.015, -0.02), 0.04, 0.02)
+    for toe in [v(-0.078, 0.02, -0.02), v(-0.03, 0.062, -0.02), v(0.03, 0.062, -0.02), v(0.078, 0.02, -0.02)] {
+        ops.push(.Sphere { center: toe, radius: 0.027 })
+        ops.push(.Union)
+    }
+    ops.push(block(0.0, 0.0, -0.035, v(0.2, 0.2, 0.006)))
+    ops.push(.SmoothIntersect { k: 0.006 })
+    g.add(solid(ops.view_of(), v(-0.13, -0.12, -0.05), v(0.13, 0.12, -0.02), 0.0035)?)
+}
+
+// ── Showing him ────────────────────────────────────────────────────────────────
+
+priv fn skin(albedo: bloodshot.V3) -> bloodshot.Material3D {
+    bloodshot.Material3D { albedo, roughness: 0.52, specular_weight: 0.5, fuzz_weight: 0.08, fuzz_roughness: 0.5, fuzz_color: v(1.0, 0.85, 0.72) }
+}
+
+/// Skin that lets the light in a little and gives it back warmer. Only for the head: where two
+/// limbs overlap at a joint, the light bleeding inside draws the seam.
+priv fn living_skin() -> bloodshot.Material3D {
+    bloodshot.Material3D { subsurface_radius: v(0.02, 0.009, 0.005), ..skin(v(1.0, 1.0, 1.0)) }
+}
+
+priv fn leather(albedo: bloodshot.V3) -> bloodshot.Material3D {
+    bloodshot.Material3D { albedo, roughness: 0.5, clearcoat: 0.25, coat_roughness: 0.35 }
+}
+
+pub fn Fran.show(who: Fran, mut s: bloodshot.Scene3D, pose: FranPose) {
+    let still = bloodshot.Transform3D {}
+    let stand = bloodshot.Transform3D { origin: pose.at, ..still.yaw(pose.turn) }
+    let bend = still.yaw(pose.twist).rotated_about(v(1.0, 0.0, 0.0), pose.bow).rotated_about(v(0.0, 0.0, 1.0), -pose.lean)
+    let trunk = hinged(bend, HIPS, HIPS.sub(v(0.0, pose.sink, 0.0)))
+    show_trunk(who, mut s, stand.compose(trunk))
+    let nod = still.yaw(pose.head_yaw).pitch(pose.head_nod).rotated_about(v(0.0, 0.0, 1.0), -pose.head_tilt)
+    show_head(who, mut s, stand.compose(trunk).compose(bloodshot.Transform3D { origin: NECK_JOINT, ..nod }), pose)
+    for side in [-1.0f32, 1.0f32] {
+        let mirror = v(side, 1.0, 1.0)
+        show_leg(who, mut s, stand, trunk.point(times(HIP, mirror)), if side > 0.0 { pose.left_foot } else { pose.right_foot }, side)
+        show_arm(who, mut s, stand, trunk.point(times(SHOULDER, mirror)), pose, side)
+    }
+}
+
+priv fn times(a: bloodshot.V3, b: bloodshot.V3) -> bloodshot.V3 { v(a.x * b.x, a.y * b.y, a.z * b.z) }
+
+priv fn show_trunk(who: Fran, mut s: bloodshot.Scene3D, trunk: bloodshot.Transform3D) {
+    s.instance(who.shirt, trunk, cloth(SHIRT_RED, 90.0))
+    s.instance(who.pocket, trunk, cloth(SHIRT_RED.mul(0.82), 30.0))
+    s.instance(who.buttons, trunk, bloodshot.Material3D { albedo: bloodshot.V3.srgb(250u8, 240u8, 214u8), roughness: 0.3, clearcoat: 0.6 })
+    s.instance(who.scarf, trunk, cloth(v(1.0, 1.0, 1.0), 90.0))
+    s.instance(who.shorts, trunk, cloth(NAVY, 90.0))
+    s.instance(who.belt, trunk, leather(BROWN))
+    s.instance(who.buckle, trunk, bloodshot.Material3D { albedo: bloodshot.V3.srgb(232u8, 178u8, 84u8), metallic: 1.0, roughness: 0.3 })
+    s.instance(who.straps, trunk, cloth(bloodshot.V3.srgb(190u8, 120u8, 34u8), 70.0))
+    s.instance(who.pack, trunk, cloth(v(1.0, 1.0, 1.0), 80.0))
+    s.instance(who.flap, trunk, cloth(bloodshot.V3.srgb(246u8, 184u8, 62u8), 80.0))
+    s.instance(who.bedroll, trunk, cloth(v(1.0, 1.0, 1.0), 80.0))
+    s.instance(who.ties, trunk, leather(BROWN))
+}
+
+priv const SHIRT_RED: bloodshot.V3 = bloodshot.V3 { x: 0.73, y: 0.062, z: 0.04 }
+priv const NAVY: bloodshot.V3 = bloodshot.V3 { x: 0.026, y: 0.052, z: 0.15 }
+priv const BROWN: bloodshot.V3 = bloodshot.V3 { x: 0.1, y: 0.037, z: 0.018 }
+
+priv fn show_head(who: Fran, mut s: bloodshot.Scene3D, head: bloodshot.Transform3D, pose: FranPose) {
+    let white = v(1.0, 1.0, 1.0)
+    match pose.lips {
+        .Smile => s.instance(who.smile, head, living_skin())
+        .Round => s.instance(who.round, head, living_skin())
+        .Grin => {
+            s.instance(who.grin, head, living_skin())
+            s.instance(who.teeth, head, bloodshot.Material3D { albedo: bloodshot.V3.srgb(255u8, 250u8, 238u8), roughness: 0.25, clearcoat: 0.5 })
+            s.instance(who.tongue, head, bloodshot.Material3D { albedo: bloodshot.V3.srgb(224u8, 92u8, 92u8), roughness: 0.35, clearcoat: 0.4 })
+        }
+    }
+    let dark = bloodshot.V3.srgb(52u8, 30u8, 22u8)
+    let wet = bloodshot.Material3D { albedo: white, roughness: 0.3, clearcoat: 1.0, coat_roughness: 0.075 }
+    for side in [-1.0f32, 1.0f32] {
+        let socket = bloodshot.Transform3D.at(v(side * EYE_AT.x, EYE_AT.y, EYE_AT.z)).scaled(1.0, 1.14, 1.0)
+        // Each eye rests a little outwards: the face hides its inner side, and straight ahead looks cross-eyed.
+        let gaze = v(0.5 * pose.look_x + 0.08 * side, 0.4 * pose.look_y, 1.0)
+        s.instance(who.eye, head.compose(socket).compose(looking(gaze, v(0.0, 0.0, 0.0), EYE_R)), wet)
+        // Open, the lid faces up and back into the skull; it rolls forward to shut. Surprise opens it further.
+        let open = -2.25 - 0.16 * std.num.max<f32>(pose.brow, 0.0)
+        let roll = open + (-1.1 - open) * pose.lids
+        let turn = bloodshot.Transform3D {}.rotated_about(v(1.0, 0.0, 0.0), roll)
+        let lid = head.compose(socket).compose(turn.scaled(EYE_R, EYE_R, EYE_R))
+        s.instance(who.lid, lid, skin(skin_tint().mul(0.86)))
+        s.instance(who.lash, lid, bloodshot.Material3D { albedo: dark, roughness: 0.6 })
+
+        // Brows slide over the forehead, around the middle of the skull.
+        let up = bloodshot.Transform3D {}.rotated_about(v(1.0, 0.0, 0.0), -0.08 * pose.brow)
+        let frown = bloodshot.Transform3D {}.rotated_about(v(0.0, 0.0, 1.0), 0.3 * std.num.max<f32>(-pose.brow, 0.0))
+        let middle = v(0.21, 0.86, 0.45)
+        let slide = hinged(up, CRANIUM, CRANIUM).compose(hinged(frown, middle, middle))
+        s.instance(who.brow, head.compose(bloodshot.Transform3D {}.scaled(side, 1.0, 1.0)).compose(slide), bloodshot.Material3D { albedo: dark, roughness: 0.7, fuzz_weight: 0.3 })
+    }
+    let brown = pigment(bloodshot.V3.srgb(112u8, 64u8, 40u8), 0.1)
+    s.instance(who.curls, head, brown)
+    // The crown is out of sight until the hat moves.
+    if pose.hat_shift.length() + pose.hat_turn.length() > 0.01 { s.instance(who.crown, head, brown) }
+    let tip = bloodshot.Transform3D {}.yaw(pose.hat_turn.y).pitch(pose.hat_turn.x + HAT_TIP).rotated_about(v(0.0, 0.0, 1.0), pose.hat_turn.z)
+    let hat = head.compose(bloodshot.Transform3D { origin: HAT_AT.add(pose.hat_shift), ..tip })
+    s.instance(who.hat, hat, bloodshot.Material3D { albedo: white, roughness: 0.7, diffuse_roughness: 0.3, diffuse_transmission: 0.12 })
+    s.instance(who.band, hat, cloth(bloodshot.V3.srgb(206u8, 44u8, 44u8), 140.0))
+}
+
+priv fn show_leg(who: Fran, mut s: bloodshot.Scene3D, stand: bloodshot.Transform3D, hip: bloodshot.V3, foot: bloodshot.V3, side: f32) {
+    let (knee, ankle) = two_bones(hip, foot.add(v(0.0, ANKLE_UP, 0.0)), THIGH, SHIN, v(0.18 * side, 0.0, 1.0))
+    let upper = stand.compose(hanging(hip, knee))
+    let lower = stand.compose(hanging(knee, ankle))
+    s.instance(who.short_leg, upper, cloth(NAVY, 60.0))
+    s.instance(who.thigh, upper, skin(skin_tint()))
+    s.instance(who.shin, lower, skin(v(1.0, 1.0, 1.0)))
+    if side > 0.0 { s.instance(who.plaster, lower, bloodshot.Material3D { albedo: v(1.0, 1.0, 1.0), roughness: 0.7 }) }
+    s.instance(who.sock, lower, cloth(bloodshot.V3.srgb(244u8, 234u8, 212u8), 60.0))
+    let shoe = stand.compose(bloodshot.Transform3D { origin: ankle, ..bloodshot.Transform3D {}.yaw(0.2 * side) })
+    s.instance(who.boot, shoe, leather(v(1.0, 1.0, 1.0)))
+    s.instance(who.sole, shoe, bloodshot.Material3D { albedo: BROWN.mul(0.6), roughness: 0.8 })
+    s.instance(who.laces, shoe, cloth(bloodshot.V3.srgb(238u8, 220u8, 180u8), 20.0))
+}
+
+priv fn show_arm(who: Fran, mut s: bloodshot.Scene3D, stand: bloodshot.Transform3D, shoulder: bloodshot.V3, pose: FranPose, side: f32) {
+    let left = side > 0.0
+    let target = if left { pose.left_hand } else { pose.right_hand }
+    // The elbow points back, and down once the hand is above the shoulder.
+    let raised = soft(0.0, 0.3, target.y - shoulder.y)
+    let (elbow, wrist) = two_bones(shoulder, target, UPPER_ARM, FOREARM, v(0.45 * side, -0.2 - 1.2 * raised, -1.0 + 0.8 * raised))
+    let upper = stand.compose(hanging(shoulder, elbow))
+    s.instance(who.sleeve, upper, cloth(SHIRT_RED, 45.0))
+    s.instance(who.upper_arm, upper, skin(skin_tint()))
+    s.instance(who.forearm, stand.compose(hanging(elbow, wrist)), skin(skin_tint()))
+    let palm = bloodshot.Transform3D { origin: wrist, ..hanging(elbow, wrist).yaw(side * (if left { pose.left_palm } else { pose.right_palm })) }
+    let hand = stand.compose(palm).compose(bloodshot.Transform3D {}.scaled(side, 1.0, 1.0))
+    let shape = match if left { pose.left_shape } else { pose.right_shape } {
+        .Relaxed => who.relaxed
+        .Open => who.open
+        .Point => who.point
+        .Grip => who.grip
+    }
+    s.instance(shape, hand, skin(skin_tint()))
+    if left && pose.notebook {
+        // The spine rests in the palm of an arm that reaches forward; the back cover faces him.
+        let open = bloodshot.Transform3D { x: v(-1.0, 0.0, 0.0), y: v(0.0, 0.0, 1.0), z: v(0.0, 1.0, 0.0), origin: v(-0.2, -0.15, 0.09) }
+        let book = hand.compose(open)
+        s.instance(who.cover, book, cloth(bloodshot.V3.srgb(30u8, 142u8, 134u8), 40.0))
+        s.instance(who.pages, book, bloodshot.Material3D { albedo: bloodshot.V3.srgb(255u8, 246u8, 222u8), roughness: 0.9 })
+        s.instance(who.wire, book, bloodshot.Material3D { albedo: v(0.7, 0.7, 0.72), metallic: 1.0, roughness: 0.25 })
+        s.instance(who.paw, book, bloodshot.Material3D { albedo: bloodshot.V3.srgb(246u8, 190u8, 74u8), roughness: 0.6 })
+    }
+}
+
+test "cast.Fran: standing still, his feet and hands reach where the pose puts them" {
+    let pose = FranPose {}
+    let sole = pose.left_foot.add(v(0.0, ANKLE_UP, 0.0))
+    let (_, ankle) = two_bones(HIP, sole, THIGH, SHIN, v(0.0, 0.0, 1.0))
+    assert ankle.sub(sole).length() < 0.001
+    let (_, wrist) = two_bones(SHOULDER, pose.left_hand, UPPER_ARM, FOREARM, v(0.0, 0.0, -1.0))
+    assert wrist.sub(pose.left_hand).length() < 0.001
+}
+
+test "cast.scalp: hair covers the crown and the nape, and leaves the face clear" {
+    assert scalp(v(0.0, 1.0, 0.0)) > 0.0
+    assert scalp(v(0.0, -0.5, -0.86)) > 0.0
+    assert scalp(v(0.0, 0.0, 1.0)) < 0.0
+    assert scalp(v(0.0, -1.0, 0.0)) < 0.0
+}
