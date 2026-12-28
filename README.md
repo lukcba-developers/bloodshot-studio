@@ -44,14 +44,7 @@ Run `./studio help` for every command. Extra flags go straight to the engine.
 
 ## The cast
 
-Characters live once in `series/` and any film can use them. A pose is plain data:
-
-```
-bloodshot.series.Fran { x: 480.0, ground: 470.0, mouth: bloodshot.series.Mouth.Open }.draw(mut stage, t)
-bloodshot.series.Lion { kin: bloodshot.series.Kin.Cub, x: 700.0, ground: 470.0, scale: 0.4 }.draw(mut stage, t)
-```
-
-The 3D cast is built once per film and posed on every frame:
+Characters live once in `series/` and any film can use them. Each one is built once per film and posed on every frame; a pose is plain data:
 
 ```
 let fran = bloodshot.cast.Fran.build(mut g)?   // in film()
@@ -79,7 +72,7 @@ lion.show(mut stage.scene3d, pose_at(seconds), [pose_at(seconds - lag[0]), pose_
 
 `films/lion_3d` shows him on the savanna at sunset, where he roars: `jaw`, `frown` and `puff` in his pose.
 
-After changing a character, run `./studio test` and look at `./studio beats cast_sheet`, which shows everyone acting.
+After changing a character, run `./studio test` and look at the film that shows them: `./studio beats fran_3d` and `fran_acts` for Fran, `lion_3d` for the lion.
 
 ## Learn more
 

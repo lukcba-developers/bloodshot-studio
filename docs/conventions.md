@@ -38,10 +38,8 @@ Keep the sections of the template in this order, so any film can be read the sam
 
 ## Shared cast
 
-- A character is a struct with its pose as fields and a `draw` that keeps no state. Episodes set the pose; `series/` knows how to draw it.
-- Draw back to front: parts stack in the order they are drawn.
-- A frame holds 4,096 triangles, and shapes beyond that disappear. `./studio check` reports them as `dropped_shapes`. The whole cast in a wide shot may use three quarters; the set gets the rest.
-- Do not lower the detail of a face to save triangles. Remove what nobody sees first.
+- A character is a struct of meshes made by `build`, and a `show` that takes a pose and keeps no state. Episodes set the pose; `series/` knows how to show it.
+- `./studio check` does not look at 3D content. Review it by eye, in stills.
 
 ## Controls
 
