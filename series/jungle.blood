@@ -1,0 +1,296 @@
+/// The jungle: giant trunks, big leaves and shafts of sun. One scene unit is 40 cm.
+///
+/// Everything leaves a path along z where the characters act, and the leaves closest to the camera
+/// open like a curtain.
+namespace bloodshot.cast
+
+// ── Leaves ─────────────────────────────────────────────────────────────────────
+
+/// One big leaf on its stalk. It leaves `root` along `dir` and its tip bends down by `droop`.
+@derive(Copy)
+priv struct Blade {
+    root: bloodshot.V3
+    dir: bloodshot.V3
+    /// Bare stalk before the leaf.
+    stalk: f32
+    length: f32
+    width: f32
+    droop: f32
+    /// 0 is a rounded banana leaf, 1 is a heart that is wide at its base.
+    heart: f32 = 0.0
+    /// Shade of this leaf, from 0 to 1.
+    shade: f32
+}
+
+priv struct Leafage { mesh: bloodshot.Mesh3D = bloodshot.Mesh3D {}, paint: Vec<bloodshot.Paint3D> = [] }
+
+priv fn Leafage.quilt(mut l: Leafage, rows: u64, cols: u64, base: u64) {
+    for i in 0..rows {
+        for j in 0..cols {
+            let a = base + i * (cols + 1) + j
+            l.mesh.triangle(a, a + 1, a + cols + 1)
+            l.mesh.triangle(a + cols + 1, a + 1, a + cols + 2)
+        }
+    }
+}
+
+priv fn Leafage.blade(mut l: Leafage, b: Blade) {
+    let rows: u64 = 18
+    let cols: u64 = 8
+    let base = l.mesh.positions.len()
+    let step = (b.stalk + b.length) / 24.0
+    let dir = b.dir.unit()
+    let at = b.root
+    let deep = lerp(bloodshot.V3.srgb(26u8, 92u8, 44u8), bloodshot.V3.srgb(92u8, 158u8, 48u8), b.shade)
+    let rib = lerp(deep, bloodshot.V3.srgb(206u8, 224u8, 120u8), 0.6)
+    let flat = dir.cross(v(0.0, 1.0, 0.0))
+    let side = if flat.length() < 0.05 { v(1.0, 0.0, 0.0) } else { flat.unit() }
+    // Walk along the rib; the stalk is the same strip, only very narrow.
+    for i in 0..rows + 1 {
+        let u = i.to_f32() / rows.to_f32()
+        let on = ui.clamp01((u * (b.stalk + b.length) - b.stalk) / b.length)
+        let round = std.f32.sqrt(std.num.max<f32>(on * (1.0 - on), 0.0)) * 2.0
+        let heart = std.f32.sqrt(soft(0.0, 0.16, on)) * (1.0 - on * on)
+        let half = std.num.max<f32>(b.width * (round * (1.0 - b.heart) + heart * b.heart), 0.022 * (1.0 - 0.8 * on))
+        let ahead = dir.add(v(0.0, -b.droop * u * u * 2.0, 0.0)).unit()
+        let up = side.cross(ahead).unit()
+        for j in 0..cols + 1 {
+            let c = 2.0 * j.to_f32() / cols.to_f32() - 1.0
+            // Folded along the rib, with the edge waving between the veins.
+            let lift = half * (0.34 * c.abs() - 0.12 * c * c) + 0.05 * half * std.f32.sin(on * 30.0 + b.shade * 9.0) * c * c
+            let p = at.add(side.mul(c * half)).add(up.mul(lift))
+            l.mesh.vertex(p, up.add(side.mul(-0.34 * (if c > 0.0 { 1.0 } else if c < 0.0 { -1.0 } else { 0.0 }))).unit(), 0.5 + 0.5 * c, u)
+            let vein = 0.5 + 0.5 * std.f32.sin(on * 62.0 - c.abs() * 7.0)
+            let tint = lerp(lerp(deep, deep.mul(1.35), 0.5 * vein), rib, soft(0.3, 0.02, c.abs()))
+            l.paint.push(bloodshot.Paint3D { tint: v(ui.clamp01(tint.x), ui.clamp01(tint.y), ui.clamp01(tint.z)), source: p })
+        }
+        at = at.add(ahead.mul(step * 24.0 / rows.to_f32()))
+    }
+    l.quilt(rows, cols, base)
+}
+
+/// Leaves around one root, from almost upright in the middle to almost flat outside.
+priv fn rosette(mut g: bloodshot.Geometry3D, count: u64, size: f32, heart: f32, seed: f32) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let l = Leafage {}
+    for i in 0..count {
+        let k = seed + i.to_f32()
+        let out = (i.to_f32() + 0.6) / count.to_f32()
+        let a = i.to_f32() * 2.39996 + 0.5 * hash(k)
+        let rise = 1.7 - 1.35 * out
+        l.blade(Blade {
+            root: v(0.05 * std.f32.cos(a), 0.0, 0.05 * std.f32.sin(a)), dir: v(std.f32.cos(a), rise, std.f32.sin(a))
+            stalk: size * (0.35 + 0.45 * heart), length: size * (0.75 + 0.4 * hash(k + 3.0)) * (1.0 - 0.3 * heart), width: size * (0.17 + 0.2 * heart)
+            droop: 0.5 + 0.55 * hash(k + 5.0), heart, shade: hash(k + 8.0)
+        })
+    }
+    let paint = l.paint
+    g.painted_mesh(l.mesh, paint.view_of())?
+}
+
+/// Fern fronds: every leaflet is a small blade along a bent rib.
+priv fn fern(mut g: bloodshot.Geometry3D) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let l = Leafage {}
+    for i in 0..9 {
+        let a = i.to_f32() * 2.39996
+        let dir = v(std.f32.cos(a), 1.25 + 0.5 * hash(a), std.f32.sin(a)).unit()
+        let side = dir.cross(v(0.0, 1.0, 0.0)).unit()
+        let at = v(0.0, 0.0, 0.0)
+        for n in 0..17 {
+            let u = n.to_f32() / 17.0
+            let ahead = dir.add(v(0.0, -2.0 * u * u, 0.0)).unit()
+            let long = 0.36 * std.f32.sin(std.f32.PI * (0.12 + 0.86 * u))
+            for hand in [-1.0f32, 1.0f32] {
+                l.blade(Blade { root: at, dir: side.mul(hand).add(ahead.mul(0.5)), stalk: 0.01, length: long, width: 0.045, droop: 0.35, shade: 0.45 + 0.5 * hash(a + 1.0) })
+            }
+            at = at.add(ahead.mul(0.085))
+        }
+    }
+    let paint = l.paint
+    g.painted_mesh(l.mesh, paint.view_of())?
+}
+
+/// A patch of canopy, 4 units across, with holes that let the sun through.
+priv fn canopy(mut g: bloodshot.Geometry3D) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let l = Leafage {}
+    for i in 0..230 {
+        let k = i.to_f32()
+        let r = 2.1 * std.f32.sqrt(hash(k + 60.0))
+        let a = std.f32.TAU * hash(k * 1.3 + 7.0)
+        let turn = std.f32.TAU * hash(k + 90.0)
+        l.blade(Blade {
+            root: v(r * std.f32.cos(a), 0.9 * (hash(k + 31.0) - 0.5), r * std.f32.sin(a)), dir: v(std.f32.cos(turn), 0.3 * hash(k) - 0.15, std.f32.sin(turn))
+            stalk: 0.05, length: 0.55 + 0.35 * hash(k + 2.0), width: 0.15, droop: 0.5, shade: hash(k + 12.0)
+        })
+    }
+    let paint = l.paint
+    g.painted_mesh(l.mesh, paint.view_of())?
+}
+
+// ── Trunks and vines ───────────────────────────────────────────────────────────
+
+/// A giant trunk, 13 units tall, on buttress roots. Moss climbs up from the ground.
+priv fn trunk(mut g: bloodshot.Geometry3D) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let ops: Vec<bloodshot.SdfOp3D> = [.Capsule { a: v(0.0, -0.5, 0.0), b: v(0.25, 13.0, 0.1), radius: 0.62 }]
+    for i in 0..7 {
+        let a = i.to_f32() * std.f32.TAU / 7.0 + 0.4 * hash(i.to_f32())
+        let out = v(std.f32.cos(a), 0.0, std.f32.sin(a))
+        let reach = 1.5 + 0.7 * hash(i.to_f32() + 4.0)
+        rod(mut ops, v(0.0, 2.6, 0.0).add(out.mul(0.35)), out.mul(0.6 * reach).add(v(0.0, 0.62, 0.0)), 0.2, 0.3)
+        rod(mut ops, out.mul(0.6 * reach).add(v(0.0, 0.62, 0.0)), out.mul(reach).add(v(0.0, -0.1, 0.0)), 0.17, 0.2)
+    }
+    let mesh = solid(ops.view_of(), v(-2.7, -0.4, -2.7), v(2.7, 13.0, 2.7), 0.1)?
+    crumple(mut mesh, 0.1, v(0.3, 1.7, 0.3))
+    let paint: Vec<bloodshot.Paint3D> = []
+    for i in 0..mesh.positions.len() {
+        let p = mesh.positions[i]
+        let bark = lerp(bloodshot.V3.srgb(92u8, 66u8, 46u8), bloodshot.V3.srgb(136u8, 102u8, 70u8), noise(p.x * 7.0, p.y * 0.8, p.z * 7.0))
+        let damp = 0.75 * soft(5.5, 0.3, p.y) + 0.35 * std.num.max<f32>(mesh.normals[i].y, 0.0)
+        let moss = soft(0.52, 0.74, 0.55 * damp + 0.6 * noise(p.x * 2.1 + 5.0, p.y * 1.3, p.z * 2.1))
+        paint.push(bloodshot.Paint3D { tint: lerp(bark, bloodshot.V3.srgb(96u8, 134u8, 42u8), moss), source: p })
+    }
+    g.painted_mesh(move mesh, paint.view_of())?
+}
+
+/// Vines that hang from high up on both sides of the path.
+priv fn vines(mut g: bloodshot.Geometry3D) -> bloodshot.MeshId {
+    let m = bloodshot.Mesh3D {}
+    let spans = [
+        (v(-6.0, 11.0, -4.0), v(-1.2, 12.0, -6.0), 5.4f32), (v(0.8, 12.0, -6.5), v(6.2, 11.0, -4.5), 6.0f32), (v(-4.6, 12.0, -1.0), v(-3.2, 12.0, -2.0), 7.4f32)
+        (v(3.3, 12.0, -1.5), v(4.9, 12.0, -0.6), 8.0f32), (v(-2.6, 12.0, -10.0), v(3.0, 12.0, -11.0), 6.6f32)
+    ]
+    for (a, b, sag) in spans {
+        let knots: Vec<bloodshot.Sweep3D> = []
+        for i in 0..13 {
+            let u = i.to_f32() / 12.0
+            let low = 4.0 * u * (1.0 - u) * sag
+            let p = lerp(a, b, u).add(v(0.12 * std.f32.sin(u * 17.0 + sag), -low, 0.12 * std.f32.cos(u * 13.0 + sag)))
+            knots.push(bloodshot.section3d(p, 0.055, 0.055))
+        }
+        m.sweep(knots.view_of(), v(0.0, 0.0, 1.0), 8, 6)
+    }
+    g.add(move m)
+}
+
+// ── Set ────────────────────────────────────────────────────────────────────────
+
+/// What shows between the trunks: bright green haze with soft leaves, brightest where the path ends.
+priv fn green_haze(mut g: bloodshot.Geometry3D) -> bloodshot.Map3D fails { bloodshot.Error } {
+    let w: u32 = 1024
+    let h: u32 = 512
+    let sky = bloodshot.Color2D.zeros(w, h)
+    let exit = v(0.1, 0.16, -1.0).unit()
+    for y in 0..h {
+        let up = std.f32.PI * (0.5 - (y.to_f32() + 0.5) / h.to_f32())
+        for x in 0..w {
+            let turn = std.f32.TAU * ((x.to_f32() + 0.5) / w.to_f32() - 0.5)
+            let d = v(std.f32.sin(turn) * std.f32.cos(up), std.f32.sin(up), std.f32.cos(turn) * std.f32.cos(up))
+            let near = std.f32.acos(std.num.clamp<f32>(d.dot(exit), -1.0, 1.0))
+            let spots = 0.6 * noise(d.x * 16.0 + 30.0, d.y * 16.0 + 30.0, d.z * 16.0 + 30.0) + 0.4 * noise(d.x * 41.0 + 50.0, d.y * 41.0 + 50.0, d.z * 41.0 + 50.0)
+            let light = lerp(v(0.1, 0.3, 0.09), v(0.5, 0.86, 0.2), soft(0.35, 0.72, spots))
+            light = lerp(light, v(2.1, 2.1, 0.75), 0.9 * std.f32.exp(-near * 2.6))
+            light = lerp(light, v(0.6, 0.8, 0.5), soft(0.5, 1.4, up))
+            light = lerp(light, v(0.08, 0.09, 0.04), soft(0.0, -0.25, up))
+            sky.set(x, y, bloodshot.Rgba2D { r: light.x, g: light.y, b: light.z, a: 1.0 })
+        }
+    }
+    sky.upload_env_hdr(mut g)?
+}
+
+/// Soil with roots and litter, flatter along the path.
+priv fn soil(mut g: bloodshot.Geometry3D) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let mesh = bloodshot.Mesh3D {}
+    let n: u64 = 220
+    let paint: Vec<bloodshot.Paint3D> = []
+    for i in 0..n + 1 {
+        for j in 0..n + 1 {
+            let x = 44.0 * (j.to_f32() / n.to_f32() - 0.5)
+            let z = 14.0 - 50.0 * i.to_f32() / n.to_f32()
+            let path = soft(3.4, 1.4, (x - 0.5 * std.f32.sin(z * 0.3)).abs())
+            let bump = 0.5 * noise(x * 0.5 + 40.0, 0.0, z * 0.5 + 60.0) + 0.14 * noise(x * 2.4 + 90.0, 0.0, z * 2.4 + 90.0)
+            let p = v(x, (1.0 - path) * bump + 0.02 * noise(x * 5.0 + 200.0, 0.0, z * 5.0 + 200.0) - 0.02, z)
+            mesh.vertex(p, v(0.0, 1.0, 0.0), j.to_f32(), i.to_f32())
+            let litter = noise(x * 4.0 + 300.0, 2.0, z * 4.0 + 300.0)
+            let earth = lerp(bloodshot.V3.srgb(112u8, 78u8, 46u8), bloodshot.V3.srgb(158u8, 114u8, 62u8), litter)
+            let moss = lerp(bloodshot.V3.srgb(62u8, 96u8, 34u8), bloodshot.V3.srgb(112u8, 144u8, 48u8), litter)
+            paint.push(bloodshot.Paint3D { tint: lerp(moss, earth, path), source: p })
+        }
+    }
+    for i in 0..n {
+        for j in 0..n {
+            let a = i * (n + 1) + j
+            mesh.triangle(a, a + 1, a + n + 1)
+            mesh.triangle(a + n + 1, a + 1, a + n + 2)
+        }
+    }
+    bloodshot.mesh_recompute_normals(mut mesh)
+    g.painted_mesh(move mesh, paint.view_of())?
+}
+
+@derive(Copy)
+pub struct Jungle {
+    haze: bloodshot.Map3D, soil: bloodshot.MeshId, trunk: bloodshot.MeshId, vines: bloodshot.MeshId, canopy: bloodshot.MeshId
+    banana: bloodshot.MeshId, heart: bloodshot.MeshId, fern: bloodshot.MeshId, card: bloodshot.MeshId
+}
+
+pub fn Jungle.build(mut g: bloodshot.Geometry3D) -> Jungle fails { bloodshot.Error } {
+    Jungle {
+        haze: green_haze(mut g)?, soil: soil(mut g)?, trunk: trunk(mut g)?, vines: vines(mut g), canopy: canopy(mut g)?
+        banana: rosette(mut g, 11, 2.0, 0.0, 10.0)?, heart: rosette(mut g, 13, 1.3, 1.0, 50.0)?, fern: fern(mut g)?, card: g.add(bloodshot.Mesh3D.panel())
+    }
+}
+
+/// Light from the haze, for `Trace3D`.
+pub fn Jungle.dome(set: Jungle) -> bloodshot.Environment3D { bloodshot.Environment3D { image: set.haze, linear_filter: true, strength: 0.8 } }
+
+/// Draws the jungle at `t` seconds. `open` slides the leaves in front of the camera apart, from 0,
+/// where they frame the path, to 1, where they are out of sight.
+pub fn Jungle.show(set: Jungle, mut s: bloodshot.Scene3D, t: f32, open: f32) {
+    let painted = bloodshot.Material3D { albedo: v(1.0, 1.0, 1.0), roughness: 0.9 }
+    let leaf = bloodshot.Material3D { albedo: v(1.0, 1.0, 1.0), roughness: 0.38, diffuse_transmission: 0.45, specular_weight: 0.7 }
+    s.instance(set.soil, bloodshot.Transform3D {}, painted)
+    s.instance(set.vines, bloodshot.Transform3D {}, bloodshot.Material3D { albedo: bloodshot.V3.srgb(98u8, 104u8, 48u8), roughness: 0.85 })
+    for (x, z, turn, size) in [
+        (-4.9f32, -3.2f32, 0.3f32, 1.15f32), (5.3f32, -5.0f32, 2.0f32, 1.3f32), (-3.3f32, -12.0f32, 4.0f32, 0.95f32), (3.0f32, -15.0f32, 1.1f32, 1.0f32)
+        (-8.6f32, -10.0f32, 5.0f32, 1.3f32), (9.4f32, -12.0f32, 3.0f32, 1.2f32), (-6.4f32, -20.0f32, 0.9f32, 1.2f32), (7.0f32, -22.0f32, 2.6f32, 1.2f32), (-1.6f32, -25.0f32, 2.2f32, 0.9f32)
+    ] { s.instance(set.trunk, bloodshot.Transform3D.at(v(x, 0.0, z)).yaw(turn).scaled(size, 1.0, size), painted) }
+
+    // Undergrowth on both sides, denser and taller away from the path.
+    for i in 0..86 {
+        let k = i.to_f32()
+        let z = 3.6 - 24.0 * hash(k + 11.0)
+        let side: f32 = if i % 2 == 0 { -1.0 } else { 1.0 }
+        let x = side * (2.3 + 6.4 * hash(k + 71.0) * (0.45 + 0.03 * (4.0 - z)))
+        let size = (0.6 + 0.5 * hash(k + 21.0)) * (0.75 + 0.1 * x.abs())
+        let sway = breeze(bloodshot.Transform3D.at(v(x, 0.1, z)).yaw(k * 1.9).scaled(size, size, size), t + k, 0.02)
+        s.instance(if i % 5 == 0 || i % 5 == 3 { set.banana } else if i % 5 == 1 { set.heart } else { set.fern }, sway, leaf)
+    }
+    // Young trees fill the gaps between the trunks.
+    for i in 0..20 {
+        let k = i.to_f32()
+        let side: f32 = if i % 2 == 0 { -1.0 } else { 1.0 }
+        let at = v(side * (2.6 + 10.0 * hash(k + 131.0)), 2.6 + 4.6 * hash(k + 141.0), -9.0 - 15.0 * hash(k + 151.0))
+        s.instance(set.canopy, breeze(bloodshot.Transform3D.at(at).yaw(k).scaled(0.95, 1.5, 0.95), t + k, 0.012), leaf)
+    }
+    // The roof stays out of the picture and breaks the sun into shafts.
+    for i in 0..22 {
+        let k = i.to_f32()
+        let at = v(-10.0 + 20.0 * hash(k + 5.0), 9.4 + 2.2 * hash(k + 15.0), 1.0 - 22.0 * hash(k + 25.0))
+        s.instance(set.canopy, breeze(bloodshot.Transform3D.at(at).yaw(k).scaled(1.25, 1.25, 1.25), t + k, 0.012), leaf)
+    }
+    // The curtain, close to the camera.
+    for (x, y, z, roll, size) in [
+        (-3.0f32, 0.1f32, 7.7f32, -0.3f32, 0.95f32), (3.1f32, 0.0f32, 7.5f32, 0.34f32, 1.0f32), (-2.7f32, 4.75f32, 7.3f32, -2.5f32, 1.0f32), (2.5f32, 4.9f32, 7.5f32, 2.6f32, 0.95f32)
+        (-0.4f32, 5.1f32, 7.0f32, 3.1f32, 0.8f32)
+    ] {
+        let away: f32 = if x < 0.0 { -1.0 } else { 1.0 }
+        let turn = bloodshot.Transform3D {}.yaw(x).rotated_about(v(0.0, 0.0, 1.0), roll - 0.5 * away * open)
+        let at = v(x + 5.0 * away * open, y, z)
+        s.instance(if y > 0.0 { set.heart } else { set.banana }, breeze(bloodshot.Transform3D { origin: at, ..turn }.scaled(size, size, size), t + x, 0.02), leaf)
+    }
+}
+
+/// Sun through the roof from behind, and a soft card that opens the faces on the path.
+pub fn Jungle.light(set: Jungle, mut s: bloodshot.Scene3D) {
+    s.directional(set.card, v(0.38, -1.0, 0.5).unit(), 1.2, v(34.0, 28.0, 14.0))
+    s.area_light(set.card, v(3.4, 5.4, 8.4), v(0.0, 1.8, 1.5), v(0.0, 1.0, 0.0), 3.0, 3.0, v(620.0, 570.0, 430.0))
+}

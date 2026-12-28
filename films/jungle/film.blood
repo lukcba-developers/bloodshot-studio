@@ -1,0 +1,72 @@
+/// The jungle, to review the set of episode 1 before anyone acts in it.
+/// One scene unit is 40 cm.
+namespace bloodshot.jungle
+
+priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+
+// ── Timing ─────────────────────────────────────────────────────────────────────
+
+/// Every view holds for one second.
+priv const VIEW_MS: u64 = 1000
+priv const VIEWS: [str; 2] = ["Path", "Open"]
+
+// ── Picture ────────────────────────────────────────────────────────────────────
+
+@derive(Copy)
+priv struct Set { place: bloodshot.cast.Jungle, fran: bloodshot.cast.Fran }
+
+priv fn expose(set: Set, mut s: bloodshot.Scene3D, t: f32) {
+    let open = if t * 1000.0 >= VIEW_MS.to_f32() { 0.75f32 } else { 0.0f32 }
+    let eye = v(0.0, 2.3, 12.4)
+    let lens = bloodshot.Camera3D.photograph(eye, v(0.0, 2.75, 0.0), 10.0, 0.06, 0.09, 2.0)
+    s.begin_shutter(lens, lens, bloodshot.Trace3D {
+        spp: 16u32, bounces: 6u32, denoise_passes: 3u32, coverage_filter: 0.6, hdri: set.place.dome()
+        air: bloodshot.Air3D { sigma_s: 0.0045, g: 0.55, distance: 40.0, steps: 24u32, variation: 0.4, frequency: 0.3, time_s: t }
+    })
+    set.place.show(mut s, t, open)
+    set.fran.show(mut s, bloodshot.cast.FranPose {
+        at: v(-0.2, 0.0, 2.4), turn: 0.25, head_yaw: 0.2, head_nod: -0.12, look_x: 0.25, look_y: 0.3, brow: 0.6, lips: bloodshot.cast.Lips.Round
+        left_hand: v(0.36, 1.12, 0.4), left_shape: bloodshot.cast.Hand.Grip, notebook: true
+    })
+    set.place.light(mut s)
+}
+
+impl bloodshot.Painter for Set {
+    fn draw(set: Set, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+        v.stack("jungle", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v =>
+            expose(set, mut stage.scene3d, bloodshot.secs(sample.t_ns))
+            stage.set_cinema_grade(bloodshot.gpu.CinemaGrade {
+                log_contrast: 1.12, bloom_threshold: 1.8, bloom_intensity: 0.05, bloom_radius_px: 28.0, star_intensity: 0.0
+                halation_intensity: 0.04, vignette: 0.14, grain: 0.0, grain_seed: 0u32, ca_px: 0.0
+            })
+        }
+    }
+}
+
+// ── Film ───────────────────────────────────────────────────────────────────────
+
+priv fn film() -> bloodshot.Scene<Set> fails { bloodshot.Error } {
+    let g = bloodshot.Geometry3D {}
+    let set = Set {
+        place: bloodshot.cast.Jungle.build(mut g)?, fran: bloodshot.cast.Fran.build(mut g)?
+    }
+    let seq = bloodshot.Seq.new()
+    let cuts: Vec<u64> = []
+    for i in 0..VIEWS.len {
+        let _ = seq.beat(VIEWS[i])
+        seq.seek(bloodshot.ms((i + 1) * VIEW_MS))
+        if i > 0 { cuts.push(bloodshot.ms(i * VIEW_MS)) }
+    }
+    bloodshot.Scene<Set> {
+        title: "The jungle", duration_ns: bloodshot.ms(VIEWS.len * VIEW_MS), rig: move set, geometry: move g
+        spec: bloodshot.CanvasSpec.hd1080p60(), tl: seq.compile_timeline()?, audio: [], cuts
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        try { bloodshot.run_cli(film()?) } catch {
+            e => { std.sys.Stdio.eprintln("jungle: ${e.detail}"); 1u8 }
+        }
+    }
+}
