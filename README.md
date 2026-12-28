@@ -77,7 +77,7 @@ let lag = bloodshot.cast.MANE_LAG_S
 lion.show(mut stage.scene3d, pose_at(seconds), [pose_at(seconds - lag[0]), pose_at(seconds - lag[1])])
 ```
 
-`films/lion_3d` shows him on the savanna at sunset.
+`films/lion_3d` shows him on the savanna at sunset, where he roars: `jaw`, `frown` and `puff` in his pose.
 
 After changing a character, run `./studio test` and look at `./studio beats cast_sheet`, which shows everyone acting.
 

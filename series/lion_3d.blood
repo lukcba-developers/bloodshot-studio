@@ -25,6 +25,12 @@ pub struct LionPose {
     pub look_y: f32 = 0.0
     /// 0 with the eyes open, 1 with them shut.
     pub lids: f32 = 0.0
+    /// How much the lids slant towards the nose, from 0 to 1. It shows when they are half shut.
+    pub frown: f32 = 0.0
+    /// 0 with the mouth shut, 1 at the top of a roar. It changes the head, so start it inside a fast move.
+    pub jaw: f32 = 0.0
+    /// How much the mane puffs up, from 0 to 1.
+    pub puff: f32 = 0.0
     /// Height gained by stretching. Below 0 he crouches.
     pub stretch: f32 = 0.0
     /// How far the tuft of the tail swings, in radians.
@@ -37,22 +43,31 @@ pub struct Lion {
     body: bloodshot.MeshId, head: bloodshot.MeshId, nose: bloodshot.MeshId, mouth: bloodshot.MeshId
     eye: bloodshot.MeshId, lid: bloodshot.MeshId, lash: bloodshot.MeshId
     head_gold: bloodshot.MeshId, head_cream: bloodshot.MeshId, body_gold: bloodshot.MeshId, body_cream: bloodshot.MeshId
+    open: bloodshot.MeshId, open_gold: bloodshot.MeshId, open_cream: bloodshot.MeshId, fangs: bloodshot.MeshId
+    jaw: bloodshot.MeshId, jaw_fur: bloodshot.MeshId, tongue: bloodshot.MeshId, low_fangs: bloodshot.MeshId
     mane_front: bloodshot.MeshId, mane_back: bloodshot.MeshId, tuft: bloodshot.MeshId
 }
 
 pub fn Lion.build(mut g: bloodshot.Geometry3D) -> Lion fails { bloodshot.Error } {
     let body = lion_body()
-    let head = lion_head()
+    let head = lion_head(false)
+    let open = lion_head(true)
+    let jaw = lion_jaw()
     let body_mesh = bloodshot.sdf_mesh(body.view_of(), bloodshot.SdfGrid3D { min: v(-1.3, -0.15, -1.4), max: v(1.9, 2.5, 1.15), nx: 150, ny: 125, nz: 120 })?
     let head_mesh = bloodshot.sdf_mesh(head.view_of(), bloodshot.SdfGrid3D { min: v(-1.05, 1.65, -0.65), max: v(1.05, 3.6, 1.4), nx: 150, ny: 140, nz: 146 })?
+    let open_mesh = bloodshot.sdf_mesh(open.view_of(), bloodshot.SdfGrid3D { min: v(-1.05, 1.65, -0.65), max: v(1.05, 3.6, 1.4), nx: 150, ny: 140, nz: 146 })?
+    let jaw_mesh = solid(jaw.view_of(), v(-0.6, 1.7, 0.2), v(0.6, 2.4, 1.3), 0.012)?
     let iris = Iris {
         inner: bloodshot.V3.srgb(255u8, 206u8, 92u8), outer: bloodshot.V3.srgb(232u8, 150u8, 34u8), rim: bloodshot.V3.srgb(96u8, 44u8, 12u8)
         pupil_rad: 0.47, iris_rad: 0.86
     }
     Lion {
-        head_gold: coat(mut g, head_mesh, true, false)?, head_cream: coat(mut g, head_mesh, true, true)?
-        body_gold: coat(mut g, body_mesh, false, false)?, body_cream: coat(mut g, body_mesh, false, true)?
-        body: lion_skin(mut g, body_mesh, false)?, head: lion_skin(mut g, head_mesh, true)?
+        head_gold: coat(mut g, head_mesh, Fur.Head, false)?, head_cream: coat(mut g, head_mesh, Fur.Head, true)?
+        body_gold: coat(mut g, body_mesh, Fur.Body, false)?, body_cream: coat(mut g, body_mesh, Fur.Body, true)?
+        open_gold: coat(mut g, open_mesh, Fur.Open, false)?, open_cream: coat(mut g, open_mesh, Fur.Open, true)?, jaw_fur: coat(mut g, jaw_mesh, Fur.Jaw, true)?
+        body: lion_skin(mut g, body_mesh, Fur.Body)?, head: lion_skin(mut g, head_mesh, Fur.Head)?
+        open: lion_skin(mut g, open_mesh, Fur.Open)?, jaw: lion_skin(mut g, jaw_mesh, Fur.Jaw)?
+        fangs: fangs(mut g, false)?, low_fangs: fangs(mut g, true)?, tongue: lion_tongue(mut g)?
         eye: eyeball(mut g, iris)?, lid: eyelid(mut g)?, lash: lion_lash(mut g)?
         nose: lion_nose(mut g)?, mouth: lion_mouth(mut g, head.view_of())?
         mane_front: mane(mut g, 0, 2)?, mane_back: mane(mut g, 2, 6)?, tuft: tail_tuft(mut g)?
@@ -81,7 +96,8 @@ priv fn lion_body() -> Vec<bloodshot.SdfOp3D> {
     ops
 }
 
-priv fn lion_head() -> Vec<bloodshot.SdfOp3D> {
+/// His head. `open` leaves out the chin and hollows the mouth, for `lion_jaw` to go under it.
+priv fn lion_head(open: bool) -> Vec<bloodshot.SdfOp3D> {
     let ops: Vec<bloodshot.SdfOp3D> = [.Sphere { center: LION_SKULL, radius: 0.78 }]
     for s in [-1.0f32, 1.0f32] {
         ball(mut ops, v(s * 0.33, 2.32, 0.52), 0.43, 0.2)
@@ -89,7 +105,7 @@ priv fn lion_head() -> Vec<bloodshot.SdfOp3D> {
         ball(mut ops, v(s * 0.3, 2.93, 0.72), 0.2, 0.2)
     }
     rod(mut ops, v(0.0, 2.72, 0.86), v(0.0, 2.46, 1.06), 0.17, 0.16)
-    ball(mut ops, v(0.0, 2.12, 0.86), 0.2, 0.1)
+    if !open { ball(mut ops, v(0.0, 2.12, 0.86), 0.2, 0.1) }
     for s in [-1.0f32, 1.0f32] { ball(mut ops, v(s * 0.165, 2.27, 1.02), 0.235, 0.05) }
     for s in [-1.0f32, 1.0f32] {
         ops.push(.Sphere { center: v(s * 0.6, 3.16, 0.4), radius: 0.29 })
@@ -97,7 +113,67 @@ priv fn lion_head() -> Vec<bloodshot.SdfOp3D> {
         ops.push(.SmoothSubtract { k: 0.07 })
         ops.push(.SmoothUnion { k: 0.08 })
     }
+    if open {
+        ops.push(.Capsule { a: v(-MOUTH_X, MOUTH.y, MOUTH.z), b: v(MOUTH_X, MOUTH.y, MOUTH.z), radius: MOUTH_R })
+        ops.push(.SmoothSubtract { k: 0.05 })
+    }
     ops
+}
+
+// The hollow of the open mouth lies across the head, and the jaw turns behind it.
+priv const MOUTH: bloodshot.V3 = bloodshot.V3 { x: 0.0, y: 1.98, z: 0.8 }
+priv const MOUTH_X: f32 = 0.15
+priv const MOUTH_R: f32 = 0.25
+priv const JAW_HINGE: bloodshot.V3 = bloodshot.V3 { x: 0.0, y: 2.16, z: 0.36 }
+
+/// The lower jaw with the mouth shut: a bowl whose rim is flat.
+priv fn lion_jaw() -> Vec<bloodshot.SdfOp3D> {
+    let ops: Vec<bloodshot.SdfOp3D> = [.Sphere { center: v(0.0, 2.05, 0.94), radius: 0.2 }]
+    for s in [-1.0f32, 1.0f32] { rod(mut ops, v(s * 0.2, 2.06, 0.5), v(s * 0.1, 2.05, 0.92), 0.17, 0.08) }
+    ops.push(.Capsule { a: v(0.0, 2.17, 0.5), b: v(0.0, 2.17, 0.92), radius: 0.17 })
+    ops.push(.SmoothSubtract { k: 0.03 })
+    ops.push(.Plane { point: v(0.0, JAW_RIM, 0.0), normal: v(0.0, 1.0, 0.0) })
+    ops.push(.SmoothIntersect { k: 0.04 })
+    ops
+}
+
+priv const JAW_RIM: f32 = 2.13
+
+/// Two blunt fangs, hanging from the upper lip or standing on the jaw.
+priv fn fangs(mut g: bloodshot.Geometry3D, low: bool) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let ops: Vec<bloodshot.SdfOp3D> = []
+    for s in [-1.0f32, 1.0f32] {
+        let root = if low { v(s * 0.125, 2.06, 1.02) } else { v(s * 0.17, 2.1, 1.07) }
+        let tip = if low { v(s * 0.12, 2.2, 1.03) } else { v(s * 0.165, 1.93, 1.08) }
+        for i in 0..7 {
+            let u = i.to_f32() / 6.0
+            let r = (if low { 0.04 } else { 0.056 }) * (1.0 - 0.72 * u * u)
+            ops.push(.Sphere { center: lerp(root, tip, u), radius: r })
+            if ops.len() > 1 { ops.push(.SmoothUnion { k: 0.012 }) }
+        }
+    }
+    g.add(solid(ops.view_of(), v(-0.26, 1.88, 0.96), v(0.26, 2.26, 1.16), 0.006)?)
+}
+
+priv fn lion_tongue(mut g: bloodshot.Geometry3D) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let ops: Vec<bloodshot.SdfOp3D> = [.Capsule { a: v(-0.03, 2.05, 0.5), b: v(-0.03, 2.06, 0.93), radius: 0.085 }]
+    rod(mut ops, v(0.03, 2.05, 0.5), v(0.03, 2.06, 0.93), 0.085, 0.03)
+    g.add(solid(ops.view_of(), v(-0.16, 1.92, 0.38), v(0.16, 2.18, 1.06), 0.01)?)
+}
+
+// ── Lion: coat ─────────────────────────────────────────────────────────────────
+
+/// The parts with a coat of their own.
+@derive(Copy, Eq)
+priv enum Fur { Body, Head, Open, Jaw }
+
+/// Whether `p` is the wet inside of the mouth.
+priv fn in_mouth(p: bloodshot.V3, fur: Fur) -> bool {
+    match fur {
+        .Open => v(std.num.max<f32>(p.x.abs() - MOUTH_X, 0.0), p.y - MOUTH.y, p.z - MOUTH.z).length() < MOUTH_R + 0.012
+        .Jaw => p.y > JAW_RIM - 0.025 || v(p.x, p.y - 2.17, p.z - std.num.clamp<f32>(p.z, 0.5, 0.92)).length() < 0.182
+        _ => false
+    }
 }
 
 /// How cream the coat is at `p`, from 0 to 1.
@@ -112,17 +188,20 @@ priv fn cream_at(p: bloodshot.V3, head: bool) -> f32 {
     std.num.max<f32>(1.0 - soft(0.34, 0.6, belly.length()), 0.55 * soft(0.3, 0.05, p.y) * soft(0.3, 0.6, p.z))
 }
 
-priv fn lion_skin(mut g: bloodshot.Geometry3D, mesh: bloodshot.Mesh3D, head: bool) -> bloodshot.MeshId fails { bloodshot.Error } {
-    let fur = bloodshot.V3.srgb(196u8, 116u8, 46u8)
+priv fn lion_skin(mut g: bloodshot.Geometry3D, mesh: bloodshot.Mesh3D, fur: Fur) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let head = fur != Fur.Body
+    let gold = bloodshot.V3.srgb(196u8, 116u8, 46u8)
     let cream = bloodshot.V3.srgb(226u8, 190u8, 142u8)
     let ear = bloodshot.V3.srgb(226u8, 138u8, 110u8)
+    let throat = bloodshot.V3.srgb(112u8, 26u8, 30u8)
     let paint = Vec.with_capacity<bloodshot.Paint3D>(mesh.positions.len())
     for p in mesh.positions {
-        let tint = lerp(fur, cream, cream_at(p, head))
+        let tint = lerp(gold, cream, cream_at(p, head))
         if head {
             let side = v(p.x.abs(), p.y, p.z)
             tint = lerp(tint, ear, 1.0 - soft(0.2, 0.27, side.sub(v(0.63, 3.18, 0.58)).length()))
         }
+        if in_mouth(p, fur) { tint = throat }
         paint.push(bloodshot.Paint3D { tint, source: p })
     }
     g.painted_mesh(mesh.clone(), paint.view_of())?
@@ -215,7 +294,8 @@ priv fn tail_tuft(mut g: bloodshot.Geometry3D) -> bloodshot.MeshId fails { blood
 
 /// Short fur over a mesh, combed away from the nose or down the body. Only tufts whose spot is as
 /// cream as `cream` asks are kept, so two calls make a two-tone coat.
-priv fn coat(mut g: bloodshot.Geometry3D, mesh: bloodshot.Mesh3D, head: bool, cream: bool) -> bloodshot.MeshId fails { bloodshot.Error } {
+priv fn coat(mut g: bloodshot.Geometry3D, mesh: bloodshot.Mesh3D, fur: Fur, cream: bool) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let head = fur != Fur.Body
     let groom = bloodshot.Groom3D {}
     let nose = v(0.0, 2.48, 1.25)
     let density: f32 = if head { 6500.0 } else { 3200.0 }
@@ -233,7 +313,7 @@ priv fn coat(mut g: bloodshot.Geometry3D, mesh: bloodshot.Mesh3D, head: bool, cr
         owed -= 1.0
         k += 1.0
         let p = a.add(ab.mul(0.5 * hash(k))).add(ac.mul(0.5 * hash(k + 0.37)))
-        if (hash(k * 1.3 + 7.7) < cream_at(p, head)) != cream { continue }
+        if (hash(k * 1.3 + 7.7) < cream_at(p, head)) != cream || in_mouth(p, fur) { continue }
         let n = mesh.normals[ia].unit()
         let length: f32 = 0.12
         if head {
@@ -282,6 +362,15 @@ priv fn lion_nod(pose: LionPose) -> bloodshot.Transform3D {
     lion_seat(pose).compose(hinged(nod, LION_NECK, lion_stretch(pose).point(LION_NECK)))
 }
 
+/// Where the mane goes: around the head, and wider when it puffs up.
+priv fn puffed(pose: LionPose) -> bloodshot.Transform3D {
+    let size = 1.0 + 0.12 * pose.puff
+    lion_nod(pose).compose(hinged(bloodshot.Transform3D {}.scaled(size, size, 1.0), LION_SKULL, LION_SKULL))
+}
+
+/// How far the jaw drops at the top of a roar.
+priv const JAW_RAD: f32 = 0.78
+
 /// Draws him in `pose`. `trail` holds his poses `MANE_LAG_S` seconds ago, which the mane still follows.
 pub fn Lion.show(who: Lion, mut s: bloodshot.Scene3D, pose: LionPose, trail: [LionPose; 2]) {
     let white = v(1.0, 1.0, 1.0)
@@ -292,19 +381,18 @@ pub fn Lion.show(who: Lion, mut s: bloodshot.Scene3D, pose: LionPose, trail: [Li
     let torso = lion_seat(pose).compose(lion_stretch(pose))
     let head = lion_nod(pose)
     s.instance(who.body, torso, plush)
-    s.instance(who.head, head, plush)
     let wet = bloodshot.Material3D { albedo: white, roughness: 0.3, clearcoat: 1.0, coat_roughness: 0.075 }
     for side in [-1.0f32, 1.0f32] {
         let socket = v(side * LION_EYE.x, LION_EYE.y, LION_EYE.z)
         let gaze = v(0.09 - side * 0.05 + pose.look_x, -0.02 + pose.look_y, 1.0)
         s.instance(who.eye, head.compose(looking(gaze, socket, LION_EYE_R)), wet)
         // Open, the lid faces up and back into the skull; it rolls forward to shut.
-        let lid = bloodshot.Transform3D.at(socket).rotated_about(v(1.0, 0.0, 0.0), -2.41 + 1.75 * pose.lids)
+        let slant = bloodshot.Transform3D { origin: socket, ..bloodshot.Transform3D {}.rotated_about(v(0.0, 0.0, 1.0), 0.42 * side * pose.frown) }
+        let lid = slant.compose(bloodshot.Transform3D {}.rotated_about(v(1.0, 0.0, 0.0), -2.41 + 1.75 * pose.lids))
         s.instance(who.lid, head.compose(lid.scaled(LION_EYE_R, LION_EYE_R, LION_EYE_R)), bloodshot.Material3D { albedo: bloodshot.V3.srgb(186u8, 104u8, 42u8), roughness: 0.8, fuzz_weight: 0.3 })
         s.instance(who.lash, head.compose(lid), bloodshot.Material3D { albedo: bloodshot.V3.srgb(58u8, 24u8, 18u8), roughness: 0.7 })
     }
     s.instance(who.nose, head, bloodshot.Material3D { albedo: bloodshot.V3.srgb(96u8, 38u8, 38u8), roughness: 0.42, clearcoat: 0.6, coat_roughness: 0.25 })
-    s.instance(who.mouth, head, bloodshot.Material3D { albedo: bloodshot.V3.srgb(84u8, 34u8, 28u8), roughness: 0.6 })
 
     // The fiber model sends orange light through the hair instead of back to the camera, so it only
     // suits the backlit locks. Everything lit from the front is pigment.
@@ -312,11 +400,26 @@ pub fn Lion.show(who: Lion, mut s: bloodshot.Scene3D, pose: LionPose, trail: [Li
     let cream = pigment(bloodshot.V3.srgb(250u8, 222u8, 176u8), 0.1)
     s.instance(who.body_gold, torso, gold)
     s.instance(who.body_cream, torso, cream)
-    s.instance(who.head_gold, head, gold)
-    s.instance(who.head_cream, head, cream)
-    s.instance(who.mane_front, lion_nod(trail[0]), pigment(bloodshot.V3.srgb(170u8, 76u8, 26u8), 0.25))
+    if pose.jaw > 0.0 {
+        let tooth = bloodshot.Material3D { albedo: bloodshot.V3.srgb(255u8, 248u8, 230u8), roughness: 0.25, clearcoat: 0.5 }
+        let drop = head.compose(hinged(bloodshot.Transform3D {}.rotated_about(v(1.0, 0.0, 0.0), JAW_RAD * pose.jaw), JAW_HINGE, JAW_HINGE))
+        s.instance(who.open, head, plush)
+        s.instance(who.open_gold, head, gold)
+        s.instance(who.open_cream, head, cream)
+        s.instance(who.fangs, head, tooth)
+        s.instance(who.jaw, drop, plush)
+        s.instance(who.jaw_fur, drop, cream)
+        s.instance(who.low_fangs, drop, tooth)
+        s.instance(who.tongue, drop, bloodshot.Material3D { albedo: bloodshot.V3.srgb(222u8, 96u8, 100u8), roughness: 0.35, clearcoat: 0.5 })
+    } else {
+        s.instance(who.head, head, plush)
+        s.instance(who.head_gold, head, gold)
+        s.instance(who.head_cream, head, cream)
+        s.instance(who.mouth, head, bloodshot.Material3D { albedo: bloodshot.V3.srgb(84u8, 34u8, 28u8), roughness: 0.6 })
+    }
+    s.instance(who.mane_front, puffed(trail[0]), pigment(bloodshot.V3.srgb(170u8, 76u8, 26u8), 0.25))
     let dark = bloodshot.Material3D { fiber: true, albedo: bloodshot.V3.srgb(112u8, 48u8, 22u8), roughness: 0.32 }
-    s.instance(who.mane_back, lion_nod(trail[1]), dark)
+    s.instance(who.mane_back, puffed(trail[1]), dark)
     let flick = bloodshot.Transform3D {}.rotated_about(v(0.0, 0.0, 1.0), pose.tail)
     s.instance(who.tuft, torso.compose(hinged(flick, TAIL_END, TAIL_END)), dark)
 }

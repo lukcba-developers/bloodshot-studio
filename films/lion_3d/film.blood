@@ -1,7 +1,21 @@
-/// Look test: the lion in 3D, on the savanna at sunset. One scene unit is 40 cm.
+/// The lion on the savanna at sunset: he follows a firefly, sees the viewer and roars.
+/// One scene unit is 40 cm.
 namespace bloodshot.lion_3d
 
 priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+
+// ── Timing ─────────────────────────────────────────────────────────────────────
+
+// Seconds from the start.
+/// He fills his chest, crouches and lets go.
+priv const INHALE: f32 = 4.3
+priv const ROAR: f32 = 5.3
+priv const QUIET: f32 = 7.1
+priv const PROUD: f32 = 7.5
+priv const END_MS: u64 = 8800
+
+/// How loud he is at `t`, from 0 to 1.
+priv fn roar_at(t: f32) -> f32 { bloodshot.cast.soft(ROAR, ROAR + 0.12, t) * (1.0 - bloodshot.cast.soft(QUIET, QUIET + 0.3, t)) }
 
 // ── Savanna ────────────────────────────────────────────────────────────────────
 
@@ -90,21 +104,31 @@ priv fn blink(t: f32, at: f32) -> f32 {
     bloodshot.cast.soft(at, at + 0.07, t) * (1.0 - bloodshot.cast.soft(at + 0.1, at + 0.24, t))
 }
 
-/// What he does at `t` seconds: he breathes, follows a firefly, then perks up at the viewer.
+/// What he does at `t` seconds.
 priv fn pose_at(t: f32) -> bloodshot.cast.LionPose {
     // The eyes arrive before the head, both when he looks away and when he comes back.
     let glance = bloodshot.cast.soft(0.75, 0.88, t) * (1.0 - bloodshot.cast.soft(2.35, 2.47, t))
     let turned = bloodshot.cast.soft(0.85, 1.35, t) * (1.0 - bloodshot.cast.soft(2.42, 2.85, t))
-    let glad = bloodshot.cast.soft(2.7, 3.05, t)
+    let glad = bloodshot.cast.soft(2.7, 3.05, t) - bloodshot.cast.soft(INHALE, INHALE + 0.4, t) + bloodshot.cast.soft(PROUD, PROUD + 0.4, t)
+    let chest = bloodshot.cast.arrive(t, INHALE, 0.6) - bloodshot.cast.arrive(t, ROAR - 0.22, 0.2)
+    let crouch = bloodshot.cast.arrive(t, ROAR - 0.22, 0.2) - bloodshot.cast.arrive(t, ROAR, 0.16)
+    let loud = bloodshot.cast.arrive(t, ROAR, 0.24) - bloodshot.cast.arrive(t, QUIET, 0.45)
+    let roar = roar_at(t)
+    // He fills his chest with his eyes shut and opens them with the roar.
+    let shut = bloodshot.cast.soft(INHALE, INHALE + 0.25, t) * (1.0 - bloodshot.cast.soft(ROAR - 0.02, ROAR + 0.08, t))
+    // The voice shakes his whole head, and he sweeps it across the savanna.
+    let shake = roar * std.f32.sin(t * 71.0)
+    let sweep = roar * std.f32.sin((t - ROAR) * 2.6)
     let u = std.num.max<f32>(t - 2.6, 0.0)
     let hop = -0.07 * std.f32.sin(u * 12.0) * std.f32.exp(-3.2 * u)
     bloodshot.cast.LionPose {
-        head_yaw: 0.06 + 0.04 * std.f32.sin(t * 1.1) + 0.36 * turned
-        head_nod: 0.03 - 0.12 * turned - 0.05 * glad
-        head_tilt: 0.05 - 0.03 * turned - 0.17 * glad
+        head_yaw: 0.06 + 0.04 * std.f32.sin(t * 1.1) + 0.36 * turned - 0.22 * sweep + 0.012 * shake
+        head_nod: 0.03 - 0.12 * turned - 0.05 * glad - 0.12 * chest + 0.2 * crouch - 0.2 * loud
+        head_tilt: 0.05 - 0.03 * turned - 0.17 * glad + 0.05 * sweep + 0.01 * shake
         look_x: 0.34 * glance, look_y: 0.14 * glance
-        lids: std.num.max<f32>(blink(t, 0.7), blink(t, 2.38))
-        stretch: 0.011 * std.f32.sin(t * 2.6) + hop, tail: 0.3 * std.f32.sin(t * 3.4)
+        lids: std.num.max<f32>(std.num.max<f32>(blink(t, 0.7), blink(t, 2.38)), std.num.max<f32>(shut + 0.42 * roar, blink(t, QUIET + 0.18)))
+        frown: roar, jaw: roar, puff: 0.35 * chest + loud
+        stretch: 0.011 * std.f32.sin(t * 2.6) + hop + 0.05 * chest - 0.07 * crouch + 0.02 * loud, tail: 0.3 * std.f32.sin(t * 3.4)
     }
 }
 
@@ -130,8 +154,12 @@ priv struct Set {
 
 priv fn expose(set: Set, mut s: bloodshot.Scene3D, t: f32, shutter: f32) {
     let push = 0.5 - 0.5 * std.f32.cos(std.f32.PI * ui.clamp01(t / 4.0))
-    let eye = v(1.1 - 0.8 * push, 1.5 + 0.15 * push, 14.2 - 0.9 * push)
-    let aim = v(-0.42 + 0.12 * push, 1.9, 0.0)
+    // The camera creeps in while he breathes, and the roar shakes it.
+    let close = bloodshot.cast.glide(t, INHALE, 2.4)
+    let roar = roar_at(t)
+    let jolt = v(std.f32.sin(t * 57.0), std.f32.sin(t * 73.0 + 1.0), 0.0).mul(0.018 * roar)
+    let eye = v(1.1 - 0.8 * push, 1.5 + 0.15 * push - 0.3 * close, 14.2 - 0.9 * push - 1.4 * close).add(jolt)
+    let aim = v(-0.42 + 0.12 * push + 0.12 * close, 1.9 + 0.2 * close, 0.0).add(jolt)
     let forward = aim.sub(eye).unit()
     let focus = v(0.0, 2.6, 1.0).sub(eye).dot(forward)
     let lens = bloodshot.Camera3D.photograph(eye, aim, focus, 0.06, 0.1875, 1.4)
@@ -144,7 +172,7 @@ priv fn expose(set: Set, mut s: bloodshot.Scene3D, t: f32, shutter: f32) {
     let lag = bloodshot.cast.MANE_LAG_S
     set.lion.show(mut s, pose_at(t), [pose_at(t - lag[0]), pose_at(t - lag[1])])
 
-    s.instance(set.grass, breeze(still, t, 0.07), bloodshot.cast.pigment(bloodshot.V3.srgb(178u8, 118u8, 44u8), 0.45))
+    s.instance(set.grass, breeze(still, t, 0.07 + roar * (0.1 + 0.05 * std.f32.sin(t * 29.0))), bloodshot.cast.pigment(bloodshot.V3.srgb(178u8, 118u8, 44u8), 0.45))
     s.instance(set.ground, bloodshot.Transform3D.at(v(0.0, -0.1, 0.0)), bloodshot.Material3D { albedo: bloodshot.V3.srgb(150u8, 98u8, 46u8), roughness: 0.95 })
     let bark = bloodshot.Material3D { albedo: bloodshot.V3.srgb(74u8, 62u8, 34u8), roughness: 0.9 }
     let leaf = bloodshot.cast.pigment(bloodshot.V3.srgb(98u8, 108u8, 40u8), 0.45)
@@ -201,10 +229,13 @@ priv fn film() -> bloodshot.Scene<Set> fails { bloodshot.Error } {
         ground: g.add(bloodshot.Mesh3D.slab(v(160.0, 0.2, 160.0), 0.0)), card: g.add(bloodshot.Mesh3D.panel())
     }
     let seq = bloodshot.Seq.new()
-    let _ = seq.beat("Portrait")
-    seq.seek(bloodshot.ms(4000))
+    for (name, at) in [("Portrait", 0.0f32), ("Inhale", INHALE), ("Roar", ROAR), ("Quiet", QUIET), ("Proud", PROUD)] {
+        seq.seek(bloodshot.ms((at * 1000.0).to_u64()))
+        let _ = seq.beat(name)
+    }
+    seq.seek(bloodshot.ms(END_MS))
     bloodshot.Scene<Set> {
-        title: "Lion 3D", duration_ns: bloodshot.ms(4000), rig: move set, geometry: move g
+        title: "The lion roars", duration_ns: bloodshot.ms(END_MS), rig: move set, geometry: move g
         spec: bloodshot.CanvasSpec.hd1080p60(), tl: seq.compile_timeline()?, audio: []
     }
 }
