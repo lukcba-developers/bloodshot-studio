@@ -1,0 +1,293 @@
+/// Modeling and posing tools shared by the 3D cast. One scene unit is 40 cm, y points up and
+/// characters look along +z.
+namespace bloodshot.cast
+
+pub fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+
+pub fn lerp(a: bloodshot.V3, b: bloodshot.V3, u: f32) -> bloodshot.V3 { a.mul(1.0 - u).add(b.mul(u)) }
+
+/// 0 at `lo`, 1 at `hi`, smooth between. `lo` may be the larger of the two.
+pub fn soft(lo: f32, hi: f32, x: f32) -> f32 {
+    let u = ui.clamp01((x - lo) / (hi - lo))
+    u * u * (3.0 - 2.0 * u)
+}
+
+/// Repeatable noise from 0 to 1.
+pub fn hash(n: f32) -> f32 {
+    let s = std.f32.sin(n * 12.9898 + 4.1414) * 43758.547
+    s - std.f32.floor(s)
+}
+
+/// Smooth value noise from 0 to 1.
+pub fn noise(x: f32, y: f32, z: f32) -> f32 {
+    let ix = std.f32.floor(x)
+    let iy = std.f32.floor(y)
+    let iz = std.f32.floor(z)
+    let fx = soft(0.0, 1.0, x - ix)
+    let fy = soft(0.0, 1.0, y - iy)
+    let fz = soft(0.0, 1.0, z - iz)
+    let sum: f32 = 0.0
+    for c in 0..8 {
+        let right = c % 2 == 1
+        let up = (c / 2) % 2 == 1
+        let near = c / 4 == 1
+        let part = (if right { fx } else { 1.0 - fx }) * (if up { fy } else { 1.0 - fy }) * (if near { fz } else { 1.0 - fz })
+        let cx = ix + (if right { 1.0 } else { 0.0 })
+        let cy = iy + (if up { 1.0 } else { 0.0 })
+        let cz = iz + (if near { 1.0 } else { 0.0 })
+        sum += part * hash(cx + cy * 57.0 + cz * 113.0)
+    }
+    sum
+}
+
+// ── Solids ─────────────────────────────────────────────────────────────────────
+
+pub fn ball(mut ops: Vec<bloodshot.SdfOp3D>, center: bloodshot.V3, radius: f32, k: f32) {
+    ops.push(.Sphere { center, radius })
+    ops.push(.SmoothUnion { k })
+}
+
+pub fn rod(mut ops: Vec<bloodshot.SdfOp3D>, a: bloodshot.V3, b: bloodshot.V3, radius: f32, k: f32) {
+    ops.push(.Capsule { a, b, radius })
+    ops.push(.SmoothUnion { k })
+}
+
+/// Clothing for a solid: a coat of `thickness` over `base`, kept only inside the solid `cut`.
+pub fn layer(base: [bloodshot.SdfOp3D], thickness: f32, cut: [bloodshot.SdfOp3D]) -> Vec<bloodshot.SdfOp3D> {
+    let ops = Vec.with_capacity<bloodshot.SdfOp3D>(base.len + cut.len + 2)
+    for op in base { ops.push(op) }
+    ops.push(.Round { radius: thickness })
+    for op in cut { ops.push(op) }
+    ops.push(.SmoothIntersect { k: 0.02 })
+    ops
+}
+
+/// Meshes a solid inside the box from `min` to `max`, with cells of about `cell` units.
+pub fn solid(ops: [bloodshot.SdfOp3D], min: bloodshot.V3, max: bloodshot.V3, cell: f32) -> bloodshot.Mesh3D fails { bloodshot.Error } {
+    let size = max.sub(min)
+    let grid = bloodshot.SdfGrid3D {
+        min, max
+        nx: (size.x / cell).to_u32() + 1, ny: (size.y / cell).to_u32() + 1, nz: (size.z / cell).to_u32() + 1
+        max_tris: 2_000_000u32
+    }
+    bloodshot.sdf_mesh(ops, grid)?
+}
+
+/// The first point of a solid met from `eye` along the unit vector `dir`.
+pub fn meet(ops: [bloodshot.SdfOp3D], eye: bloodshot.V3, dir: bloodshot.V3) -> bloodshot.V3 fails { bloodshot.Error } {
+    let at = eye
+    for _ in 0..200 {
+        let d = bloodshot.sdf_eval(ops, at)?
+        if d < 0.002 { break }
+        at = at.add(dir.mul(0.7 * d))
+    }
+    at
+}
+
+/// The first point of a solid met when looking at it from the front.
+pub fn front(ops: [bloodshot.SdfOp3D], x: f32, y: f32) -> bloodshot.V3 fails { bloodshot.Error } {
+    meet(ops, v(x, y, 2.0), v(0.0, 0.0, -1.0))?
+}
+
+/// Pushes a cloth mesh in and out by up to `depth`, in folds about `size` across on each axis.
+pub fn crumple(mut mesh: bloodshot.Mesh3D, depth: f32, size: bloodshot.V3) {
+    for i in 0..mesh.positions.len() {
+        let p = mesh.positions[i]
+        let fold = noise(p.x / size.x + 7.0, p.y / size.y + 3.0, p.z / size.z + 11.0)
+        mesh.positions[i] = p.add(mesh.normals[i].mul(depth * (2.0 * fold - 1.0)))
+    }
+    bloodshot.mesh_recompute_normals(mut mesh)
+}
+
+// ── Eyes ───────────────────────────────────────────────────────────────────────
+
+/// Colors of an eye and the angles, from its center, where the pupil and the iris end.
+@derive(Copy)
+pub struct Iris {
+    pub inner: bloodshot.V3
+    pub outer: bloodshot.V3
+    pub rim: bloodshot.V3
+    pub pupil_rad: f32
+    pub iris_rad: f32
+}
+
+/// Eyeball of radius 1 whose pole, local +y, is the pupil.
+pub fn eyeball(mut g: bloodshot.Geometry3D, iris: Iris) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let path: Vec<bloodshot.Profile3D> = []
+    for i in 0..241 {
+        let a = std.f32.PI * (1.0 - i.to_f32() / 240.0)
+        path.push(bloodshot.profile3d(std.num.max<f32>(std.f32.sin(a), 0.0), std.f32.cos(a)))
+    }
+    let mesh = bloodshot.Mesh3D.lathe(path.view_of(), 96)
+    let paint = Vec.with_capacity<bloodshot.Paint3D>(mesh.positions.len())
+    let white = bloodshot.V3.srgb(250u8, 246u8, 238u8)
+    for p in mesh.positions {
+        let away = std.f32.acos(std.num.clamp<f32>(p.y, -1.0, 1.0))
+        let u = (away - iris.pupil_rad) / (iris.iris_rad - iris.pupil_rad)
+        let tint = lerp(iris.inner, iris.outer, soft(0.0, 0.65, u))
+        tint = lerp(tint, iris.rim, soft(0.65, 0.95, u))
+        tint = lerp(tint, white, soft(0.97, 1.06, u))
+        tint = lerp(v(0.004, 0.003, 0.003), tint, soft(-0.06, 0.02, u))
+        paint.push(bloodshot.Paint3D { tint, source: p })
+    }
+    g.painted_mesh(move mesh, paint.view_of())?
+}
+
+/// Upper lid of an eye of radius 1: half a shell around it, closed towards +z.
+pub fn eyelid(mut g: bloodshot.Geometry3D) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let half: Vec<bloodshot.SdfOp3D> = [
+        .Sphere { center: v(0.0, 0.0, 0.0), radius: 1.07 }
+        .Plane { point: v(0.0, 0.0, 0.0), normal: v(0.0, 0.0, -1.0) }
+        .SmoothIntersect { k: 0.08 }
+    ]
+    g.add(solid(half.view_of(), v(-1.2, -1.2, -0.24), v(1.2, 1.2, 1.2), 0.033)?)
+}
+
+/// Dark line along the edge of `eyelid`.
+pub fn lashes(mut g: bloodshot.Geometry3D) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let open: f32 = 0.4
+    let rim: Vec<bloodshot.SdfOp3D> = [.Sphere { center: v(0.0, -1.07, 0.016), radius: 0.02 }]
+    for i in 0..16 {
+        let a = open + (std.f32.PI - 2.0 * open) * i.to_f32() / 16.0
+        let b = open + (std.f32.PI - 2.0 * open) * (i + 1).to_f32() / 16.0
+        rod(mut rim, v(-1.07 * std.f32.cos(a), -1.07 * std.f32.sin(a), 0.016), v(-1.07 * std.f32.cos(b), -1.07 * std.f32.sin(b), 0.016), 0.016 + 0.018 * std.f32.sin(0.5 * (a + b)), 0.012)
+    }
+    g.add(solid(rim.view_of(), v(-1.24, -1.24, -0.16), v(1.24, 0.0, 0.16), 0.02)?)
+}
+
+// ── Hair ───────────────────────────────────────────────────────────────────────
+
+/// A ringlet: a lock that winds around its own path, leaving `root` along `dir` and bending
+/// towards `pull`.
+@derive(Copy)
+pub struct Curl {
+    pub root: bloodshot.V3
+    pub dir: bloodshot.V3
+    pub pull: bloodshot.V3
+    pub length: f32
+    /// Radius of the winding, and how many times it goes around.
+    pub coil: f32
+    pub turns: f32
+    /// Radius of the lock itself.
+    pub width: f32
+    pub seed: u32
+    pub count: u32
+    /// Radius of one hair.
+    pub hair: f32
+}
+
+pub fn curl(mut groom: bloodshot.Groom3D, c: Curl) fails { bloodshot.Error } {
+    let steps: u64 = 20
+    let path = Vec.with_capacity<bloodshot.V3>(steps + 1)
+    let at = c.root
+    for i in 0..steps + 1 {
+        let u = i.to_f32() / steps.to_f32()
+        let dir = c.dir.add(c.pull.mul(u * 1.6)).unit()
+        let guess = if c.dir.y.abs() < 0.8 { v(0.0, 1.0, 0.0) } else { v(0.0, 0.0, 1.0) }
+        let n = guess.cross(dir).unit()
+        let b = dir.cross(n)
+        let phase = std.f32.TAU * (c.turns * u + hash(c.seed.to_f32()))
+        let reach = c.coil * soft(0.0, 0.3, u) * (1.0 - 0.35 * u)
+        path.push(at.add(n.mul(reach * std.f32.cos(phase))).add(b.mul(reach * std.f32.sin(phase))))
+        at = at.add(dir.mul(c.length / steps.to_f32()))
+    }
+    let knots = Vec.with_capacity<bloodshot.HairKnot3D>(steps + 1)
+    let across = v(0.3, 0.2, 0.9)
+    let run: f32 = 0.0
+    for i in 0..steps + 1 {
+        let lo = if i == 0 { 0u64 } else { i - 1 }
+        let hi = std.num.min<u64>(i + 1, steps)
+        let along = path[hi].sub(path[lo]).unit()
+        across = across.sub(along.mul(across.dot(along))).unit()
+        if i > 0 { run += path[i].sub(path[i - 1]).length() }
+        let u = i.to_f32() / steps.to_f32()
+        let w = c.width * (0.8 + 0.5 * soft(0.0, 0.3, u)) * (1.0 - 0.75 * u * u * u)
+        knots.push(bloodshot.HairKnot3D { center: path[i], side_n: across.mul(w), side_b: along.cross(across).mul(w), v: run })
+    }
+    let guide = bloodshot.HairGuide3D { seed: c.seed, count: c.count, radius: c.hair, clump: 0.4, frizz: 0.05, taper: 0.4, trim: 0.08 }
+    groom.guide(guide, knots.view_of(), knots.view_of())?
+}
+
+// ── Materials ──────────────────────────────────────────────────────────────────
+
+/// Colored strands. `glow` is the share of light that crosses them.
+pub fn pigment(albedo: bloodshot.V3, glow: f32) -> bloodshot.Material3D {
+    bloodshot.Material3D { albedo, roughness: 0.48, specular_weight: 0.6, diffuse_transmission: glow }
+}
+
+/// Woven cloth with `threads` across the mesh it covers.
+pub fn cloth(albedo: bloodshot.V3, threads: f32) -> bloodshot.Material3D {
+    bloodshot.Material3D {
+        albedo, roughness: 0.85, diffuse_roughness: 0.4, fuzz_weight: 0.12, fuzz_roughness: 0.5, fuzz_color: lerp(albedo, v(1.0, 1.0, 1.0), 0.25)
+        grain: .WeavePlain, texture_scale: threads, texture_strength: 0.7
+    }
+}
+
+// ── Posing ─────────────────────────────────────────────────────────────────────
+
+/// Orientation whose local +y looks along `d`.
+pub fn looking(d: bloodshot.V3, at: bloodshot.V3, size: f32) -> bloodshot.Transform3D {
+    let y = d.unit()
+    let x = y.cross(v(0.0, 1.0, 0.0)).unit()
+    bloodshot.Transform3D { x: x.mul(size), y: y.mul(size), z: x.cross(y).mul(size), origin: at }
+}
+
+/// `turn` applied around `pivot`, which ends up at `to`.
+pub fn hinged(turn: bloodshot.Transform3D, pivot: bloodshot.V3, to: bloodshot.V3) -> bloodshot.Transform3D {
+    bloodshot.Transform3D { origin: to.sub(turn.vector(pivot)), ..turn }
+}
+
+/// Pose of a limb modeled hanging from its joint along -y: swings it, without twisting it, until it
+/// runs from `joint` to `next`.
+pub fn hanging(joint: bloodshot.V3, next: bloodshot.V3) -> bloodshot.Transform3D {
+    let down = v(0.0, -1.0, 0.0)
+    let dir = next.sub(joint).unit()
+    let axis = down.cross(dir)
+    // Straight up there is no shortest way, so it goes up sideways, like an arm.
+    if axis.length() < 0.0001 && dir.y > 0.0 { axis = v(0.0, 0.0, 1.0) }
+    let angle = std.f32.acos(std.num.clamp<f32>(down.dot(dir), -1.0, 1.0))
+    bloodshot.Transform3D { origin: joint, ..bloodshot.Transform3D {}.rotated_about(axis, angle) }
+}
+
+/// The middle joint and the end of two bones that reach from `root` for `target`, bent towards
+/// `pole`. The end stops short of a target that is too far.
+pub fn two_bones(root: bloodshot.V3, target: bloodshot.V3, upper: f32, lower: f32, pole: bloodshot.V3) -> (bloodshot.V3, bloodshot.V3) {
+    let span = target.sub(root)
+    let far = std.num.max<f32>(span.length(), 0.0001)
+    let dir = span.mul(1.0 / far)
+    let d = std.num.clamp<f32>(far, (upper - lower).abs() + 0.001, 0.9995 * (upper + lower))
+    let along = (upper * upper - lower * lower + d * d) / (2.0 * d)
+    let out = std.f32.sqrt(std.num.max<f32>(upper * upper - along * along, 0.0))
+    let side = pole.sub(dir.mul(pole.dot(dir))).unit()
+    (root.add(dir.mul(along)).add(side.mul(out)), root.add(dir.mul(d)))
+}
+
+test "cast.two_bones: both bones keep their length, near and far" {
+    let root = v(0.1, 1.4, 0.0)
+    for target in [v(0.3, 0.9, 0.2), v(0.5, 1.9, 0.3), v(0.1, 1.2, 0.05)] {
+        let (joint, end) = two_bones(root, target, 0.3, 0.28, v(0.2, 0.0, -1.0))
+        assert (joint.sub(root).length() - 0.3).abs() < 0.001
+        assert (end.sub(joint).length() - 0.28).abs() < 0.001
+    }
+}
+
+test "cast.two_bones: the end lands on a target within reach and stops short of a far one" {
+    let root = v(0.0, 1.4, 0.0)
+    let (_, near) = two_bones(root, v(0.2, 1.0, 0.1), 0.3, 0.28, v(0.0, 0.0, -1.0))
+    assert near.sub(v(0.2, 1.0, 0.1)).length() < 0.001
+    let (_, far) = two_bones(root, v(0.0, 4.0, 0.0), 0.3, 0.28, v(0.0, 0.0, -1.0))
+    assert far.y < 1.4 + 0.58
+}
+
+test "cast.hanging: a limb reaches the next joint in every direction" {
+    let joint = v(0.2, 1.0, 0.1)
+    for dir in [v(0.0, -1.0, 0.0), v(0.0, 1.0, 0.0), v(0.0, 0.0, 1.0), v(-0.6, 0.5, 0.2)] {
+        let next = joint.add(dir.unit().mul(0.3))
+        assert hanging(joint, next).point(v(0.0, -0.3, 0.0)).sub(next).length() < 0.001
+    }
+}
+
+test "cast.hanging: a thumb that points ahead points up once the arm reaches forward" {
+    let thumb = hanging(v(0.0, 1.0, 0.0), v(0.0, 1.0, 1.0)).vector(v(0.0, 0.0, 1.0))
+    assert thumb.sub(v(0.0, 1.0, 0.0)).length() < 0.001
+}
