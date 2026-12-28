@@ -1,0 +1,38 @@
+/// How the lion roars, for any episode. Everything is a pure function of time.
+namespace bloodshot.cast
+
+/// He fills his chest at `inhale`, roars from `roar` to `quiet` and closes his mouth. In seconds.
+@derive(Copy)
+pub struct Roar { pub inhale: f32, pub roar: f32, pub quiet: f32 }
+
+/// How loud he is at `t`, from 0 to 1.
+pub fn Roar.loud(r: Roar, t: f32) -> f32 { soft(r.roar, r.roar + 0.12, t) * (1.0 - soft(r.quiet, r.quiet + 0.3, t)) }
+
+/// `calm` with the roar on top: he fills his chest with his eyes shut, crouches and lets go.
+pub fn Roar.pose(r: Roar, t: f32, calm: LionPose) -> LionPose {
+    let chest = arrive(t, r.inhale, 0.6) - arrive(t, r.roar - 0.22, 0.2)
+    let crouch = arrive(t, r.roar - 0.22, 0.2) - arrive(t, r.roar, 0.16)
+    let push = arrive(t, r.roar, 0.24) - arrive(t, r.quiet, 0.45)
+    let loud = r.loud(t)
+    let shut = soft(r.inhale, r.inhale + 0.25, t) * (1.0 - soft(r.roar - 0.02, r.roar + 0.08, t))
+    let shake = loud * std.f32.sin(t * 71.0)
+    let sweep = loud * std.f32.sin((t - r.roar) * 2.6)
+    LionPose {
+        head_yaw: calm.head_yaw - 0.22 * sweep + 0.012 * shake, head_nod: calm.head_nod - 0.12 * chest + 0.2 * crouch - 0.2 * push
+        head_tilt: calm.head_tilt + 0.05 * sweep + 0.01 * shake
+        // A blink covers the moment when the mouth shuts.
+        lids: std.num.max<f32>(calm.lids, std.num.max<f32>(shut + 0.42 * loud, blink(t, r.quiet + 0.2)))
+        frown: loud, jaw: loud, puff: 0.35 * chest + push, stretch: calm.stretch + 0.05 * chest - 0.07 * crouch + 0.02 * push
+        ..calm
+    }
+}
+
+test "cast.Roar: he is calm before and after it" {
+    let r = Roar { inhale: 1.0, roar: 2.0, quiet: 3.5 }
+    let calm = LionPose { head_yaw: 0.2, stretch: 0.01 }
+    for t in [0.5f32, 9.0f32] {
+        let pose = r.pose(t, calm)
+        assert pose.jaw == 0.0 && (pose.head_yaw - 0.2).abs() < 0.001 && (pose.stretch - 0.01).abs() < 0.001
+    }
+    assert r.pose(2.8, calm).jaw > 0.99
+}

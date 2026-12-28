@@ -1,4 +1,4 @@
-/// The jungle, to review the set of episode 1 before anyone acts in it.
+/// Fran looks for the king of the jungle: up, down and behind a frog, who takes offense.
 /// One scene unit is 40 cm.
 namespace bloodshot.jungle
 
@@ -6,28 +6,95 @@ priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
 
 // ── Timing ─────────────────────────────────────────────────────────────────────
 
-/// Every view holds for one second.
-priv const VIEW_MS: u64 = 1000
-priv const VIEWS: [str; 2] = ["Path", "Open"]
+// Seconds from the start.
+priv const STEPS_PER_S: f32 = 3.2
+/// He looks up into the trees, and then down at the ground.
+priv const UP: f32 = 4.5
+priv const DOWN: f32 = 5.8
+/// He looks behind the frog, and the frog has had enough.
+priv const FROG: f32 = 7.2
+priv const HMPH: f32 = 8.9
+/// The leaves close. The savanna film starts behind the same leaves.
+priv const SHUT: f32 = 11.2
+priv const END: f32 = 12.2
+
+// ── Acting ─────────────────────────────────────────────────────────────────────
+
+priv fn mix(a: f32, b: f32, u: f32) -> f32 { a + (b - a) * u }
+
+priv fn mix3(a: bloodshot.V3, b: bloodshot.V3, u: f32) -> bloodshot.V3 { a.mul(1.0 - u).add(b.mul(u)) }
+
+/// Both eyes shut at each of these times.
+priv fn blinks(t: f32, at: [f32]) -> f32 {
+    let shut: f32 = 0.0
+    for b in at { shut = std.num.max<f32>(shut, bloodshot.cast.blink(t, b)) }
+    shut
+}
+
+/// Where he stops, and where the frog has its stone.
+priv const MARK: bloodshot.V3 = bloodshot.V3 { x: -0.2, y: 0.0, z: 2.4 }
+priv const STONE: bloodshot.V3 = bloodshot.V3 { x: 1.55, y: 0.25, z: 2.7 }
+
+priv fn fran_at(t: f32) -> bloodshot.cast.FranPose {
+    let walk = bloodshot.cast.Walk { steps: 13, stride: 0.5 }
+    let base = walk.pose(MARK.sub(v(0.0, 0.0, walk.way(100.0))), 0.0, t * STEPS_PER_S)
+    // One weight per idea. Each starts when the one before it lets go.
+    let up = bloodshot.cast.arrive(t, UP, 0.45) - bloodshot.cast.arrive(t, DOWN - 0.05, 0.35)
+    let down = bloodshot.cast.arrive(t, DOWN, 0.45) - bloodshot.cast.arrive(t, FROG - 0.1, 0.35)
+    let peek = bloodshot.cast.arrive(t, FROG, 0.5) - bloodshot.cast.arrive(t, HMPH + 0.35, 0.35)
+    let sorry = bloodshot.cast.arrive(t, HMPH + 0.35, 0.35)
+    let breath = 0.006 * std.f32.sin(t * 2.6)
+    let search = std.f32.sin((t - UP) * 4.6) * up + std.f32.sin((t - DOWN) * 5.0) * down
+    bloodshot.cast.FranPose {
+        sink: base.sink + 0.12 * down + 0.05 * peek - 0.05 * up + breath
+        bow: base.bow + 0.4 * down + 0.16 * peek - 0.1 * up, lean: base.lean + 0.2 * peek - 0.03 * sorry, twist: base.twist + 0.3 * peek
+        head_yaw: base.head_yaw + 0.3 * search + 0.42 * peek + 0.12 * sorry, head_nod: base.head_nod - 0.34 * up + 0.16 * down + 0.08 * peek
+        head_tilt: 0.12 * peek - 0.12 * sorry
+        look_x: 0.35 * search + 0.45 * peek + 0.4 * sorry, look_y: 0.45 * up - 0.45 * down - 0.3 * peek
+        lids: blinks(t, [1.5, 3.2, UP - 0.08, DOWN - 0.08, FROG - 0.1, HMPH + 0.3, 10.4])
+        brow: 0.6 * up - 0.3 * down + 0.4 * peek + 0.7 * sorry, squint: 0.6 - 0.4 * up
+        // The mouth changes behind a blink.
+        lips: if t > UP && t < DOWN { bloodshot.cast.Lips.Round } else if t > HMPH + 0.36 { bloodshot.cast.Lips.Grin } else { bloodshot.cast.Lips.Smile }
+        left_hand: mix3(base.left_hand, v(0.5, 0.84, 0.3), down)
+        right_hand: mix3(mix3(mix3(base.right_hand, v(-0.34, 2.06, 0.5), up), v(-0.5, 0.84, 0.3), down), v(-0.5, 2.0, -0.06), sorry)
+        ..base
+    }
+}
+
+priv fn frog_at(t: f32) -> bloodshot.cast.FrogPose {
+    let wary = bloodshot.cast.arrive(t, FROG + 0.3, 0.3) - bloodshot.cast.arrive(t, HMPH, 0.2)
+    let cross = bloodshot.cast.arrive(t, HMPH, 0.3)
+    let huff = bloodshot.cast.arrive(t, HMPH + 0.1, 0.35) - bloodshot.cast.arrive(t, HMPH + 1.5, 0.3)
+    bloodshot.cast.FrogPose {
+        at: STONE.add(v(0.0, bloodshot.cast.STONE_TOP, 0.0)), turn: -0.1 + 0.4 * cross
+        look_x: -0.2 - 0.35 * wary - 0.1 * cross, look_y: 0.12 * wary
+        lids: std.num.max<f32>(0.22 - 0.1 * wary + 0.34 * cross, blinks(t, [2.4, 5.2, FROG + 0.2, HMPH - 0.06, 10.6]))
+        frown: 0.3 * wary + cross
+        puff: 0.12 + 0.08 * std.f32.sin(t * 5.0) * (1.0 - cross) + 0.88 * huff
+        stretch: 0.02 * std.f32.sin(t * 2.5) + 0.12 * huff
+    }
+}
 
 // ── Picture ────────────────────────────────────────────────────────────────────
 
 @derive(Copy)
-priv struct Set { place: bloodshot.cast.Jungle, fran: bloodshot.cast.Fran }
+priv struct Set { place: bloodshot.cast.Jungle, fran: bloodshot.cast.Fran, frog: bloodshot.cast.Frog }
 
 priv fn expose(set: Set, mut s: bloodshot.Scene3D, t: f32) {
-    let open = if t * 1000.0 >= VIEW_MS.to_f32() { 0.75f32 } else { 0.0f32 }
-    let eye = v(0.0, 2.3, 12.4)
-    let lens = bloodshot.Camera3D.photograph(eye, v(0.0, 2.75, 0.0), 10.0, 0.06, 0.09, 2.0)
+    // The camera leans in for the frog and is back at its place when the leaves close.
+    let near = bloodshot.cast.glide(t, FROG - 0.2, 1.5) - bloodshot.cast.glide(t, SHUT - 1.3, 1.2)
+    let eye = mix3(bloodshot.cast.CURTAIN_EYE, v(0.9, 2.0, 9.3), near)
+    let aim = mix3(v(0.0, 2.75, 0.0), v(0.62, 1.75, 0.0), near)
+    let open = 0.7 * near - bloodshot.cast.glide(t, SHUT, 0.55)
+    let lens = bloodshot.Camera3D.photograph(eye, aim, eye.z - fran_at(t).at.z - 0.4, 0.06, 0.09, 2.0)
     s.begin_shutter(lens, lens, bloodshot.Trace3D {
         spp: 16u32, bounces: 6u32, denoise_passes: 3u32, coverage_filter: 0.6, hdri: set.place.dome()
         air: bloodshot.Air3D { sigma_s: 0.0045, g: 0.55, distance: 40.0, steps: 24u32, variation: 0.4, frequency: 0.3, time_s: t }
     })
     set.place.show(mut s, t, open)
-    set.fran.show(mut s, bloodshot.cast.FranPose {
-        at: v(-0.2, 0.0, 2.4), turn: 0.25, head_yaw: 0.2, head_nod: -0.12, look_x: 0.25, look_y: 0.3, brow: 0.6, lips: bloodshot.cast.Lips.Round
-        left_hand: v(0.36, 1.12, 0.4), left_shape: bloodshot.cast.Hand.Grip, notebook: true
-    })
+    set.fran.show(mut s, fran_at(t))
+    set.frog.show_stone(mut s, STONE)
+    set.frog.show(mut s, frog_at(t))
     set.place.light(mut s)
 }
 
@@ -48,18 +115,17 @@ impl bloodshot.Painter for Set {
 priv fn film() -> bloodshot.Scene<Set> fails { bloodshot.Error } {
     let g = bloodshot.Geometry3D {}
     let set = Set {
-        place: bloodshot.cast.Jungle.build(mut g)?, fran: bloodshot.cast.Fran.build(mut g)?
+        place: bloodshot.cast.Jungle.build(mut g)?, fran: bloodshot.cast.Fran.build(mut g)?, frog: bloodshot.cast.Frog.build(mut g)?
     }
     let seq = bloodshot.Seq.new()
-    let cuts: Vec<u64> = []
-    for i in 0..VIEWS.len {
-        let _ = seq.beat(VIEWS[i])
-        seq.seek(bloodshot.ms((i + 1) * VIEW_MS))
-        if i > 0 { cuts.push(bloodshot.ms(i * VIEW_MS)) }
+    for (name, at) in [("Walk", 0.0f32), ("Up", UP), ("Down", DOWN), ("Frog", FROG), ("Hmph", HMPH), ("Shut", SHUT)] {
+        seq.seek(bloodshot.ms((at * 1000.0).to_u64()))
+        let _ = seq.beat(name)
     }
+    seq.seek(bloodshot.ms((END * 1000.0).to_u64()))
     bloodshot.Scene<Set> {
-        title: "The jungle", duration_ns: bloodshot.ms(VIEWS.len * VIEW_MS), rig: move set, geometry: move g
-        spec: bloodshot.CanvasSpec.hd1080p60(), tl: seq.compile_timeline()?, audio: [], cuts
+        title: "The jungle", duration_ns: bloodshot.ms((END * 1000.0).to_u64()), rig: move set, geometry: move g
+        spec: bloodshot.CanvasSpec.hd1080p60(), tl: seq.compile_timeline()?, audio: []
     }
 }
 

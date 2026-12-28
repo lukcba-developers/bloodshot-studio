@@ -1,0 +1,109 @@
+/// The frog of the jungle, who does not like people looking behind it. One scene unit is 40 cm.
+namespace bloodshot.cast
+
+@derive(Copy)
+pub struct FrogPose {
+    pub at: bloodshot.V3 = bloodshot.V3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub turn: f32 = 0.0
+    /// Gaze from the middle of the eyes. x is its left, y is up.
+    pub look_x: f32 = 0.0
+    pub look_y: f32 = 0.0
+    /// 0 with the eyes open, 1 with them shut.
+    pub lids: f32 = 0.3
+    /// How offended it is, from 0 to 1: the lids slant.
+    pub frown: f32 = 0.0
+    /// Air in its throat, from 0 to 1.
+    pub puff: f32 = 0.0
+    /// Height gained by stretching. Below 0 it crouches.
+    pub stretch: f32 = 0.0
+}
+
+@derive(Copy)
+pub struct Frog { body: bloodshot.MeshId, throat: bloodshot.MeshId, mouth: bloodshot.MeshId, eye: bloodshot.MeshId, lid: bloodshot.MeshId, stone: bloodshot.MeshId }
+
+priv const FROG_EYE: bloodshot.V3 = bloodshot.V3 { x: 0.25, y: 0.86, z: 0.17 }
+priv const FROG_EYE_R: f32 = 0.155
+
+priv fn frog_solid() -> Vec<bloodshot.SdfOp3D> {
+    let ops: Vec<bloodshot.SdfOp3D> = [.Sphere { center: v(0.0, 0.36, -0.06), radius: 0.34 }]
+    // The head is wider than the body.
+    rod(mut ops, v(-0.17, 0.6, 0.12), v(0.17, 0.6, 0.12), 0.25, 0.12)
+    for side in [-1.0f32, 1.0f32] {
+        ball(mut ops, v(side * FROG_EYE.x, FROG_EYE.y - 0.03, FROG_EYE.z - 0.05), 0.15, 0.06)
+        rod(mut ops, v(side * 0.32, 0.2, -0.2), v(side * 0.44, 0.17, 0.12), 0.15, 0.05)
+        rod(mut ops, v(side * 0.42, 0.05, 0.05), v(side * 0.54, 0.04, 0.34), 0.045, 0.04)
+        rod(mut ops, v(side * 0.2, 0.36, 0.22), v(side * 0.24, 0.07, 0.38), 0.065, 0.05)
+        for toe in [-1.0f32, 0.0f32, 1.0f32] {
+            rod(mut ops, v(side * 0.24, 0.04, 0.38), v(side * 0.24 + 0.09 * toe, 0.035, 0.5), 0.028, 0.02)
+            ball(mut ops, v(side * 0.24 + 0.09 * toe, 0.035, 0.51), 0.04, 0.02)
+            ball(mut ops, v(side * 0.55 + 0.085 * toe, 0.035, 0.42), 0.045, 0.03)
+        }
+    }
+    ops
+}
+
+pub fn Frog.build(mut g: bloodshot.Geometry3D) -> Frog fails { bloodshot.Error } {
+    let ops = frog_solid()
+    let mesh = solid(ops.view_of(), v(-0.8, -0.06, -0.6), v(0.8, 1.15, 0.7), 0.014)?
+    let paint: Vec<bloodshot.Paint3D> = []
+    for i in 0..mesh.positions.len() {
+        let p = mesh.positions[i]
+        let skin = lerp(bloodshot.V3.srgb(70u8, 160u8, 58u8), bloodshot.V3.srgb(128u8, 200u8, 72u8), rough(p.mul(5.0)))
+        skin = lerp(skin, bloodshot.V3.srgb(38u8, 110u8, 52u8), soft(0.56, 0.66, noise(p.x * 7.0 + 20.0, p.y * 7.0, p.z * 7.0 + 20.0)) * soft(0.2, 0.7, mesh.normals[i].unit().y))
+        let belly = soft(0.1, 0.45, mesh.normals[i].unit().z) * soft(0.56, 0.5, p.y) * soft(0.3, 0.2, p.x.abs())
+        paint.push(bloodshot.Paint3D { tint: lerp(skin, bloodshot.V3.srgb(240u8, 232u8, 168u8), belly), source: p })
+    }
+    // A long mouth whose corners point down.
+    let lips: Vec<bloodshot.Sweep3D> = []
+    for i in 0..15 {
+        let c = i.to_f32() / 7.0 - 1.0
+        let p = front(ops.view_of(), 0.31 * c, 0.6 - 0.085 * c * c)?
+        lips.push(bloodshot.section3d(p, 0.015, 0.015))
+    }
+    let mouth = bloodshot.Mesh3D {}
+    mouth.sweep(lips.view_of(), v(0.0, 1.0, 0.0), 8, 3)
+
+    let boulder: Vec<bloodshot.SdfOp3D> = [.Sphere { center: v(0.0, 0.0, 0.0), radius: 0.62 }]
+    ball(mut boulder, v(0.42, -0.1, 0.1), 0.45, 0.2)
+    ball(mut boulder, v(-0.4, -0.15, 0.12), 0.42, 0.2)
+    let stone = solid(boulder.view_of(), v(-1.1, -0.8, -0.9), v(1.2, 0.9, 0.9), 0.035)?
+    let moss: Vec<bloodshot.Paint3D> = []
+    for i in 0..stone.positions.len() {
+        let p = stone.positions[i]
+        stone.positions[i] = p.add(stone.normals[i].mul(0.16 * (rough(p.mul(2.2)) - 0.5)))
+        let gray = lerp(bloodshot.V3.srgb(112u8, 108u8, 92u8), bloodshot.V3.srgb(154u8, 148u8, 124u8), rough(p.mul(6.0)))
+        moss.push(bloodshot.Paint3D { tint: lerp(gray, bloodshot.V3.srgb(98u8, 136u8, 44u8), soft(0.35, 0.7, 0.5 * p.y + rough(p.mul(3.0)))), source: p })
+    }
+    bloodshot.mesh_recompute_normals(mut stone)
+    Frog {
+        body: g.painted_mesh(move mesh, paint.view_of())?, throat: g.add(bloodshot.Mesh3D.sphere(1.0, 4)), mouth: g.add(move mouth)
+        eye: eyeball(mut g, Iris { inner: bloodshot.V3.srgb(250u8, 196u8, 40u8), outer: bloodshot.V3.srgb(232u8, 130u8, 20u8), rim: bloodshot.V3.srgb(96u8, 44u8, 10u8), pupil_rad: 0.36, iris_rad: 0.74 })?
+        lid: eyelid(mut g)?, stone: g.painted_mesh(move stone, moss.view_of())?
+    }
+}
+
+/// Draws it in `pose`, which stands on `at`.
+pub fn Frog.show(who: Frog, mut s: bloodshot.Scene3D, pose: FrogPose) {
+    let q = pose.stretch
+    let body = bloodshot.Transform3D { origin: pose.at, ..bloodshot.Transform3D {}.yaw(pose.turn) }.scaled(1.0 - 0.5 * q, 1.0 + q, 1.0 - 0.5 * q)
+    let wet = bloodshot.Material3D { albedo: v(1.0, 1.0, 1.0), roughness: 0.4, clearcoat: 0.8, coat_roughness: 0.2 }
+    s.instance(who.body, body, wet)
+    s.instance(who.mouth, body, bloodshot.Material3D { albedo: bloodshot.V3.srgb(44u8, 62u8, 28u8), roughness: 0.6 })
+    if pose.puff > 0.0 {
+        let size = 0.1 + 0.17 * pose.puff
+        s.instance(who.throat, body.compose(bloodshot.Transform3D.at(v(0.0, 0.4, 0.2 + 0.1 * pose.puff)).scaled(1.25 * size, size, size)), bloodshot.Material3D { albedo: bloodshot.V3.srgb(244u8, 224u8, 150u8), roughness: 0.35, clearcoat: 0.7, diffuse_transmission: 0.15 })
+    }
+    for side in [-1.0f32, 1.0f32] {
+        let socket = v(side * FROG_EYE.x, FROG_EYE.y, FROG_EYE.z)
+        s.instance(who.eye, body.compose(looking(v(0.1 * side + pose.look_x, pose.look_y, 1.0), socket, FROG_EYE_R)), bloodshot.Material3D { albedo: v(1.0, 1.0, 1.0), roughness: 0.3, clearcoat: 1.0, coat_roughness: 0.075 })
+        let slant = bloodshot.Transform3D { origin: socket, ..bloodshot.Transform3D {}.rotated_about(v(0.0, 0.0, 1.0), 0.4 * side * pose.frown) }
+        let lid = slant.compose(bloodshot.Transform3D {}.rotated_about(v(1.0, 0.0, 0.0), -2.41 + 1.75 * pose.lids))
+        s.instance(who.lid, body.compose(lid.scaled(FROG_EYE_R, FROG_EYE_R, FROG_EYE_R)), bloodshot.Material3D { albedo: bloodshot.V3.srgb(64u8, 142u8, 56u8), roughness: 0.4, clearcoat: 0.6 })
+    }
+}
+
+/// The mossy stone it sits on. Its top is `STONE_TOP` above `at`.
+pub const STONE_TOP: f32 = 0.6
+pub fn Frog.show_stone(who: Frog, mut s: bloodshot.Scene3D, at: bloodshot.V3) {
+    s.instance(who.stone, bloodshot.Transform3D.at(at), bloodshot.Material3D { albedo: v(1.0, 1.0, 1.0), roughness: 0.9 })
+}

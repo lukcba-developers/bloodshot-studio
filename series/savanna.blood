@@ -3,6 +3,18 @@ namespace bloodshot.cast
 
 // ── Grass ──────────────────────────────────────────────────────────────────────
 
+/// A straight way through the grass. Along it the grass is short, and nothing grows on the bare earth.
+@derive(Copy)
+pub struct Trail {
+    pub through: bloodshot.V3
+    /// Direction on the ground, in radians from +z towards +x.
+    pub heading: f32
+    pub half: f32
+}
+
+/// How far a point on the ground is from the middle of the trail.
+priv fn Trail.off(w: Trail, x: f32, z: f32) -> f32 { ((x - w.through.x) * std.f32.cos(w.heading) - (z - w.through.z) * std.f32.sin(w.heading)).abs() }
+
 /// A field of grass seen from +z: it opens like a fan, `spread` units wider for every unit away.
 @derive(Copy)
 pub struct Meadow {
@@ -16,6 +28,7 @@ pub struct Meadow {
     pub bare_x: f32 = 0.0
     pub bare_back: f32 = 0.0
     pub bare_front: f32 = 0.0
+    pub trail: Option<Trail> = .None
 }
 
 pub fn Meadow.build(field: Meadow, mut g: bloodshot.Geometry3D) -> bloodshot.MeshId fails { bloodshot.Error } {
@@ -26,11 +39,19 @@ pub fn Meadow.build(field: Meadow, mut g: bloodshot.Geometry3D) -> bloodshot.Mes
         let z = field.front - field.depth * far * std.f32.sqrt(far)
         let x = (hash(k * 1.7 + 9.1) - 0.5) * (field.width + field.spread * (field.front - z))
         if x.abs() < field.bare_x && z > field.bare_back && z < field.bare_front { continue }
+        let tall = match field.trail {
+            .Some(w) => {
+                let off = w.off(x, z)
+                if off < w.half * (0.85 + 0.4 * hash(k + 77.0)) { continue }
+                0.3 + 0.7 * soft(w.half, w.half + 3.2, off)
+            }
+            .None => 1.0
+        }
         let lean = hash(k + 41.0) - 0.3
         let near: f32 = if z > 0.0 { 0.62 } else { 1.0 }
         comb(mut groom, Lock {
             root: v(x, -0.02, z), dir: v(0.4 * lean, 1.0, 0.4 * (hash(k + 5.0) - 0.5)), pull: v(0.7 * lean, -0.3, 0.12)
-            length: field.height * (near * (0.35 + 0.6 * hash(k + 23.0))), width: 0.11, seed: 9000 + i.to_u32(), count: 13, hair: 0.0075, clump: 0.0, frizz: 0.12
+            length: tall * field.height * (near * (0.35 + 0.6 * hash(k + 23.0))), width: 0.11, seed: 9000 + i.to_u32(), count: 13, hair: 0.0075, clump: 0.0, frizz: 0.12
         })?
     }
     g.groom(move groom)?
@@ -138,27 +159,61 @@ priv fn pride_rock(mut g: bloodshot.Geometry3D) -> bloodshot.MeshId fails { bloo
     ]
     for (at, r) in stones { ball(mut ops, at, r, 0.12) }
     let mesh = solid(ops.view_of(), v(-5.2, -0.6, -2.6), v(5.6, 3.1, 3.2), 0.06)?
-    crumple(mut mesh, 0.2, v(1.3, 1.0, 1.3))
-    crumple(mut mesh, 0.045, v(0.34, 0.2, 0.34))
+    for i in 0..mesh.positions.len() {
+        let p = mesh.positions[i]
+        mesh.positions[i] = p.add(mesh.normals[i].mul(0.5 * (rough(p.mul(0.8)) - 0.5) + 0.12 * (rough(p.mul(3.4)) - 0.5)))
+    }
+    bloodshot.mesh_recompute_normals(mut mesh)
     let paint: Vec<bloodshot.Paint3D> = []
     for p in mesh.positions {
         // Sun-bleached above, with darker weathered patches and earth at the foot.
-        let worn = 0.6 * noise(p.x * 1.4, p.y * 1.1, p.z * 1.4 + 6.0) + 0.4 * noise(p.x * 6.0, p.y * 3.0, p.z * 6.0)
-        let tint = lerp(bloodshot.V3.srgb(196u8, 158u8, 122u8), bloodshot.V3.srgb(170u8, 132u8, 102u8), soft(0.45, 0.7, worn))
+        let worn = 0.6 * rough(p.mul(1.3)) + 0.4 * rough(p.mul(6.0))
+        let tint = lerp(bloodshot.V3.srgb(196u8, 158u8, 122u8), bloodshot.V3.srgb(170u8, 132u8, 102u8), soft(0.4, 0.66, worn))
         tint = lerp(bloodshot.V3.srgb(150u8, 100u8, 58u8), tint, soft(-0.1, 0.9, p.y))
         paint.push(bloodshot.Paint3D { tint, source: p })
     }
     g.painted_mesh(move mesh, paint.view_of())?
 }
 
+/// The way Fran comes along. It passes in front of the camera from right to left.
+pub const TRAIL: Trail = Trail { through: bloodshot.V3 { x: 1.3, y: 0.0, z: 3.4 }, heading: -1.1, half: 0.62 }
+
+priv const PLAIN: bloodshot.V3 = bloodshot.V3 { x: 0.552, y: 0.296, z: 0.0545 }
+
+/// The bare earth of the trail. Its edges take the color of the plain, so it has no outline.
+priv fn earth(mut g: bloodshot.Geometry3D) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let mesh = bloodshot.Mesh3D {}
+    let paint: Vec<bloodshot.Paint3D> = []
+    let n: u64 = 240
+    for i in 0..n + 1 {
+        for j in 0..n + 1 {
+            let x = -16.0 + 40.0 * j.to_f32() / n.to_f32()
+            let z = 13.0 - 26.0 * i.to_f32() / n.to_f32()
+            let p = v(x, 0.004, z)
+            let worn = rough(p.mul(1.7))
+            mesh.vertex(p, v(0.0, 1.0, 0.0), j.to_f32(), i.to_f32())
+            let soil = lerp(bloodshot.V3.srgb(176u8, 116u8, 62u8), bloodshot.V3.srgb(204u8, 148u8, 88u8), worn)
+            paint.push(bloodshot.Paint3D { tint: lerp(soil, PLAIN, soft(0.5, 1.2, TRAIL.off(x, z) + 0.5 * (worn - 0.5))), source: p })
+        }
+    }
+    for i in 0..n {
+        for j in 0..n {
+            let a = i * (n + 1) + j
+            mesh.triangle(a, a + 1, a + n + 1)
+            mesh.triangle(a + n + 1, a + 1, a + n + 2)
+        }
+    }
+    g.painted_mesh(move mesh, paint.view_of())?
+}
+
 @derive(Copy)
-pub struct Savanna { sky: bloodshot.Map3D, grass: bloodshot.MeshId, ground: bloodshot.MeshId, rock: bloodshot.MeshId, tree: Acacia, card: bloodshot.MeshId }
+pub struct Savanna { sky: bloodshot.Map3D, grass: bloodshot.MeshId, ground: bloodshot.MeshId, earth: bloodshot.MeshId, rock: bloodshot.MeshId, tree: Acacia, card: bloodshot.MeshId }
 
 pub fn Savanna.build(mut g: bloodshot.Geometry3D) -> Savanna fails { bloodshot.Error } {
     Savanna {
         sky: day_sky(mut g)?
-        grass: Meadow { locks: 21000, front: 6.0, depth: 70.0, width: 15.0, spread: 1.6, height: 1.2, bare_x: 1.1, bare_back: 0.6, bare_front: 2.6 }.build(mut g)?
-        ground: g.add(bloodshot.Mesh3D.slab(v(400.0, 0.2, 400.0), 0.0)), rock: pride_rock(mut g)?
+        grass: Meadow { locks: 21000, front: 6.0, depth: 70.0, width: 15.0, spread: 1.6, height: 1.2, trail: .Some(TRAIL) }.build(mut g)?
+        ground: g.add(bloodshot.Mesh3D.slab(v(400.0, 0.2, 400.0), 0.0)), earth: earth(mut g)?, rock: pride_rock(mut g)?
         tree: Acacia.build(mut g)?, card: g.add(bloodshot.Mesh3D.panel())
     }
 }
@@ -168,7 +223,8 @@ pub fn Savanna.dome(set: Savanna) -> bloodshot.Environment3D { bloodshot.Environ
 
 /// Draws the plain at `t` seconds. `wind` is how far the grass leans, 0.07 on a calm day.
 pub fn Savanna.show(set: Savanna, mut s: bloodshot.Scene3D, t: f32, wind: f32) {
-    s.instance(set.ground, bloodshot.Transform3D.at(v(0.0, -0.1, 0.0)), bloodshot.Material3D { albedo: bloodshot.V3.srgb(196u8, 148u8, 66u8), roughness: 0.95 })
+    s.instance(set.ground, bloodshot.Transform3D.at(v(0.0, -0.1, 0.0)), bloodshot.Material3D { albedo: PLAIN, roughness: 0.95 })
+    s.instance(set.earth, bloodshot.Transform3D {}, bloodshot.Material3D { albedo: v(1.0, 1.0, 1.0), roughness: 0.95 })
     s.instance(set.grass, breeze(bloodshot.Transform3D {}, t, wind), pigment(bloodshot.V3.srgb(238u8, 200u8, 104u8), 0.45))
     s.instance(set.rock, bloodshot.Transform3D.at(v(ROCK_TOP.x, 0.0, ROCK_TOP.z)), bloodshot.Material3D { roughness: 0.9, albedo: v(1.0, 1.0, 1.0) })
     let trees = [

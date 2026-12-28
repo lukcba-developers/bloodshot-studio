@@ -68,6 +68,8 @@ pub struct FranPose {
     /// The hat's own offset and turn, for tipping it or blowing it away.
     pub hat_shift: bloodshot.V3 = bloodshot.V3 { x: 0.0, y: 0.0, z: 0.0 }
     pub hat_turn: bloodshot.V3 = bloodshot.V3 { x: 0.0, y: 0.0, z: 0.0 }
+    /// Where the hat is once it has left his head. See `Fran.throw_hat`.
+    pub hat_loose: Option<bloodshot.Transform3D> = .None
     /// Carries the notebook in his left hand.
     pub notebook: bool = false
 }
@@ -756,14 +758,44 @@ priv fn leather(albedo: bloodshot.V3) -> bloodshot.Material3D {
     bloodshot.Material3D { albedo, roughness: 0.5, clearcoat: 0.25, coat_roughness: 0.35 }
 }
 
+priv fn standing(pose: FranPose) -> bloodshot.Transform3D { bloodshot.Transform3D { origin: pose.at, ..bloodshot.Transform3D {}.yaw(pose.turn) } }
+
+priv fn bending(pose: FranPose) -> bloodshot.Transform3D {
+    let bend = bloodshot.Transform3D {}.yaw(pose.twist).rotated_about(v(1.0, 0.0, 0.0), pose.bow).rotated_about(v(0.0, 0.0, 1.0), -pose.lean)
+    hinged(bend, HIPS, HIPS.sub(v(0.0, pose.sink, 0.0)))
+}
+
+priv fn head_of(pose: FranPose) -> bloodshot.Transform3D {
+    let nod = bloodshot.Transform3D {}.yaw(pose.head_yaw).pitch(pose.head_nod).rotated_about(v(0.0, 0.0, 1.0), -pose.head_tilt)
+    standing(pose).compose(bending(pose)).compose(bloodshot.Transform3D { origin: NECK_JOINT, ..nod })
+}
+
+priv fn hat_on(pose: FranPose) -> bloodshot.Transform3D {
+    let tip = bloodshot.Transform3D {}.yaw(pose.hat_turn.y).pitch(pose.hat_turn.x + HAT_TIP).rotated_about(v(0.0, 0.0, 1.0), pose.hat_turn.z)
+    head_of(pose).compose(bloodshot.Transform3D { origin: HAT_AT.add(pose.hat_shift), ..tip })
+}
+
+/// The hat on its way from his head, as it was in `worn`, to the point `to`, where it lies flat. It
+/// rises `high` above the straight line and turns over once. `u` goes from 0 to 1.
+pub fn Fran.throw_hat(worn: FranPose, to: bloodshot.V3, high: f32, u: f32) -> bloodshot.Transform3D {
+    let from = hat_on(worn)
+    let over = bloodshot.Transform3D {}.rotated_about(v(0.0, 0.0, 1.0), -std.f32.TAU * u)
+    let tilt = (1.0 - u) * HAT_TIP
+    let level = bloodshot.Transform3D {}.yaw(worn.turn + worn.head_yaw + worn.twist).pitch(tilt)
+    // The first moments blend from exactly how he wore it.
+    let lay = over.compose(level)
+    let w = soft(0.0, 0.2, u)
+    bloodshot.Transform3D {
+        x: lerp(from.x, lay.x, w).unit(), y: lerp(from.y, lay.y, w).unit(), z: lerp(from.z, lay.z, w).unit()
+        origin: lerp(from.origin, to, u).add(v(0.0, 4.0 * high * u * (1.0 - u), 0.0))
+    }
+}
+
 pub fn Fran.show(who: Fran, mut s: bloodshot.Scene3D, pose: FranPose) {
-    let still = bloodshot.Transform3D {}
-    let stand = bloodshot.Transform3D { origin: pose.at, ..still.yaw(pose.turn) }
-    let bend = still.yaw(pose.twist).rotated_about(v(1.0, 0.0, 0.0), pose.bow).rotated_about(v(0.0, 0.0, 1.0), -pose.lean)
-    let trunk = hinged(bend, HIPS, HIPS.sub(v(0.0, pose.sink, 0.0)))
+    let stand = standing(pose)
+    let trunk = bending(pose)
     show_trunk(who, mut s, stand.compose(trunk))
-    let nod = still.yaw(pose.head_yaw).pitch(pose.head_nod).rotated_about(v(0.0, 0.0, 1.0), -pose.head_tilt)
-    show_head(who, mut s, stand.compose(trunk).compose(bloodshot.Transform3D { origin: NECK_JOINT, ..nod }), pose)
+    show_head(who, mut s, head_of(pose), pose)
     for side in [-1.0f32, 1.0f32] {
         let mirror = v(side, 1.0, 1.0)
         show_leg(who, mut s, stand, trunk.point(times(HIP, mirror)), if side > 0.0 { pose.left_foot } else { pose.right_foot }, if side > 0.0 { pose.left_roll } else { pose.right_roll }, side)
@@ -832,9 +864,8 @@ priv fn show_head(who: Fran, mut s: bloodshot.Scene3D, head: bloodshot.Transform
     let brown = pigment(bloodshot.V3.srgb(84u8, 52u8, 36u8), 0.1)
     s.instance(who.hair, head, brown)
     // The crown is out of sight until the hat moves.
-    if pose.hat_shift.length() + pose.hat_turn.length() > 0.01 { s.instance(who.crown, head, brown) }
-    let tip = bloodshot.Transform3D {}.yaw(pose.hat_turn.y).pitch(pose.hat_turn.x + HAT_TIP).rotated_about(v(0.0, 0.0, 1.0), pose.hat_turn.z)
-    let hat = head.compose(bloodshot.Transform3D { origin: HAT_AT.add(pose.hat_shift), ..tip })
+    if pose.hat_loose.is_some() || pose.hat_shift.length() + pose.hat_turn.length() > 0.01 { s.instance(who.crown, head, brown) }
+    let hat = pose.hat_loose ?? hat_on(pose)
     s.instance(who.hat, hat, bloodshot.Material3D { albedo: white, roughness: 0.7, diffuse_roughness: 0.3, diffuse_transmission: 0.12 })
     s.instance(who.band, hat, cloth(bloodshot.V3.srgb(206u8, 44u8, 44u8), 140.0))
 }
@@ -906,4 +937,12 @@ test "cast.scalp: hair covers the crown and the nape, and leaves the face clear"
     assert scalp(v(0.0, -0.5, -0.86)) > 0.0
     assert scalp(v(0.0, 0.0, 1.0)) < 0.0
     assert scalp(v(0.0, -1.0, 0.0)) < 0.0
+}
+
+test "cast.Fran: a thrown hat leaves from his head and lands on its mark" {
+    let worn = FranPose { at: v(2.0, 0.0, 1.0), turn: -0.6, head_yaw: 0.2, bow: 0.1 }
+    let to = v(4.0, 0.1, 1.0)
+    assert Fran.throw_hat(worn, to, 1.0, 0.0).origin.sub(hat_on(worn).origin).length() < 0.0001
+    let down = Fran.throw_hat(worn, to, 1.0, 1.0)
+    assert down.origin.sub(to).length() < 0.0001 && down.y.y > 0.999
 }

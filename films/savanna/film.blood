@@ -1,4 +1,4 @@
-/// The savanna by day, to review the set of episode 1 before anyone acts in it.
+/// The leaves of the jungle open onto the savanna. Fran arrives, and far from him the lion roars.
 /// One scene unit is 40 cm.
 namespace bloodshot.savanna
 
@@ -6,33 +6,88 @@ priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
 
 // ── Timing ─────────────────────────────────────────────────────────────────────
 
-/// Every view holds for one second.
-priv const VIEW_MS: u64 = 1000
-priv const VIEWS: [str; 2] = ["Plain", "Rock"]
+// Seconds from the start.
+priv const STEPS_PER_S: f32 = 3.2
+priv const ARRIVED: f32 = 3.1
+/// He opens his arms to so much sun.
+priv const JOY: f32 = 4.4
+/// Cut to the rock, 8 km away.
+priv const ROCK: f32 = 6.4
+priv const ROAR: bloodshot.cast.Roar = bloodshot.cast.Roar { inhale: 7.2, roar: 8.2, quiet: 10.0 }
+priv const END: f32 = 11.4
+
+// ── Acting ─────────────────────────────────────────────────────────────────────
+
+priv fn mix(a: f32, b: f32, u: f32) -> f32 { a + (b - a) * u }
+
+priv fn mix3(a: bloodshot.V3, b: bloodshot.V3, u: f32) -> bloodshot.V3 { a.mul(1.0 - u).add(b.mul(u)) }
+
+/// Both eyes shut at each of these times.
+priv fn blinks(t: f32, at: [f32]) -> f32 {
+    let shut: f32 = 0.0
+    for b in at { shut = std.num.max<f32>(shut, bloodshot.cast.blink(t, b)) }
+    shut
+}
+
+priv fn fran_at(t: f32) -> bloodshot.cast.FranPose {
+    let trail = bloodshot.cast.TRAIL
+    let walk = bloodshot.cast.Walk { steps: 9, stride: 0.5 }
+    let ahead = v(std.f32.sin(trail.heading), 0.0, std.f32.cos(trail.heading))
+    let base = walk.pose(trail.through.sub(ahead.mul(walk.way(100.0))), trail.heading, t * STEPS_PER_S)
+    let gaze = bloodshot.cast.arrive(t, ARRIVED, 0.45) - bloodshot.cast.arrive(t, JOY - 0.05, 0.3)
+    let joy = bloodshot.cast.arrive(t, JOY, 0.4)
+    let bounce = std.f32.sin((t - JOY) * 9.0) * bloodshot.cast.soft(JOY + 0.5, JOY + 0.7, t)
+    // On the ground both feet stay where they are, so he hops to face the viewer.
+    let hop = ui.clamp01((t - JOY) / 0.42)
+    let air = 4.0 * hop * (1.0 - hop)
+    let crouch = bloodshot.cast.arrive(t, JOY - 0.22, 0.18) - bloodshot.cast.arrive(t, JOY - 0.04, 0.12)
+    bloodshot.cast.FranPose {
+        at: base.at.add(v(0.0, 0.3 * air, 0.0)), turn: mix(trail.heading, -0.12, bloodshot.cast.soft(0.05, 0.95, hop))
+        sink: base.sink + 0.14 * crouch - 0.04 * gaze + 0.03 * bounce + 0.006 * std.f32.sin(t * 2.6), bow: base.bow - 0.05 * gaze - 0.12 * joy
+        head_yaw: base.head_yaw + 0.25 * gaze - 0.1 * joy, head_nod: base.head_nod - 0.1 * gaze - 0.12 * joy, head_tilt: 0.1 * joy
+        look_x: 0.3 * std.f32.sin((t - ARRIVED) * 3.6) * gaze + 0.2 * joy, look_y: 0.15 * gaze
+        lids: blinks(t, [1.4, ARRIVED - 0.1, JOY - 0.06, 5.6]), brow: 0.6 * gaze + 0.5 * joy
+        lips: if t > JOY { bloodshot.cast.Lips.Grin } else if t > ARRIVED { bloodshot.cast.Lips.Round } else { bloodshot.cast.Lips.Smile }
+        left_hand: mix3(base.left_hand, v(0.74, 1.85, 0.2), joy)
+        right_hand: mix3(mix3(base.right_hand, v(-0.34, 2.06, 0.5), gaze), v(-0.74, 1.85, 0.2), joy)
+        left_shape: if t > JOY + 0.05 { bloodshot.cast.Hand.Open } else { bloodshot.cast.Hand.Relaxed }, right_shape: if t > JOY + 0.05 { bloodshot.cast.Hand.Open } else { bloodshot.cast.Hand.Relaxed }
+        left_foot: base.left_foot.add(v(0.0, 0.1 * air, -0.06 * air)), right_foot: base.right_foot.add(v(0.0, 0.05 * air, -0.02 * air))
+        ..base
+    }
+}
+
+priv fn lion_at(t: f32) -> bloodshot.cast.LionPose {
+    ROAR.pose(t, bloodshot.cast.LionPose {
+        at: bloodshot.cast.ROCK_TOP, turn: 0.25, head_yaw: 0.05 + 0.04 * std.f32.sin(t * 1.1), head_tilt: 0.04, lids: blinks(t, [6.8, 10.8])
+        stretch: 0.011 * std.f32.sin(t * 2.6), tail: 0.3 * std.f32.sin(t * 3.4)
+    })
+}
 
 // ── Picture ────────────────────────────────────────────────────────────────────
 
 @derive(Copy)
-priv struct Set { place: bloodshot.cast.Savanna, fran: bloodshot.cast.Fran, lion: bloodshot.cast.Lion }
+priv struct Set { place: bloodshot.cast.Savanna, fran: bloodshot.cast.Fran, lion: bloodshot.cast.Lion, curtain: bloodshot.cast.Curtain }
 
 priv fn expose(set: Set, mut s: bloodshot.Scene3D, t: f32) {
-    let rock = t * 1000.0 >= VIEW_MS.to_f32()
-    let eye = if rock { v(-3.6, 2.3, 4.6) } else { v(0.0, 2.5, 13.5) }
-    let aim = if rock { v(-6.9, 3.7, -9.0) } else { v(0.0, 3.4, 0.0) }
-    let focus = if rock { 13.6f32 } else { 13.0f32 }
-    let lens = bloodshot.Camera3D.photograph(eye, aim, focus, 0.06, if rock { 0.1 } else { 0.075 }, 4.0)
+    let rock = t >= ROCK
+    let loud = ROAR.loud(t)
+    let jolt = v(std.f32.sin(t * 57.0), std.f32.sin(t * 73.0 + 1.0), 0.0).mul(0.02 * loud)
+    let creep = bloodshot.cast.glide(t, ROCK, 5.0)
+    let eye = if rock { v(-3.6 - 0.8 * creep, 2.3, 4.6 - 3.0 * creep).add(jolt) } else { bloodshot.cast.CURTAIN_EYE }
+    let aim = if rock { v(-6.9, 3.7 + 0.3 * creep, -9.0).add(jolt) } else { v(0.0, 2.75, 0.0) }
+    let subject = if rock { bloodshot.cast.ROCK_TOP } else { fran_at(t).at }
+    let lens = bloodshot.Camera3D.photograph(eye, aim, subject.sub(eye).dot(aim.sub(eye).unit()), 0.06, if rock { 0.1 } else { 0.09 }, 4.0)
     s.begin_shutter(lens, lens, bloodshot.Trace3D {
         spp: 16u32, bounces: 6u32, denoise_passes: 3u32, coverage_filter: 0.6, hdri: set.place.dome()
         air: bloodshot.Air3D { sigma_s: 0.0012, g: 0.6, distance: 90.0, steps: 16u32 }
     })
-    set.place.show(mut s, t, 0.07)
-    let calm = bloodshot.cast.LionPose { at: bloodshot.cast.ROCK_TOP, turn: 0.25, head_yaw: 0.1, tail: 0.2 }
-    set.lion.show(mut s, calm, [calm, calm])
-    if !rock {
-        set.fran.show(mut s, bloodshot.cast.FranPose {
-            at: v(1.3, 0.0, 3.4), turn: -0.3, head_yaw: -0.25, brow: 0.5, lips: bloodshot.cast.Lips.Grin
-            right_hand: v(-0.62, 1.74, 0.14), right_shape: bloodshot.cast.Hand.Open, right_palm: -1.4
-        })
+    set.place.show(mut s, t, 0.07 + loud * (0.12 + 0.05 * std.f32.sin(t * 29.0)))
+    if rock {
+        let lag = bloodshot.cast.MANE_LAG_S
+        set.lion.show(mut s, lion_at(t), [lion_at(t - lag[0]), lion_at(t - lag[1])])
+    } else {
+        set.curtain.show(mut s, t, 2.0 * bloodshot.cast.glide(t, 0.1, 1.5) - 1.0)
+        set.fran.show(mut s, fran_at(t))
     }
     set.place.light(mut s)
 }
@@ -55,17 +110,17 @@ priv fn film() -> bloodshot.Scene<Set> fails { bloodshot.Error } {
     let g = bloodshot.Geometry3D {}
     let set = Set {
         place: bloodshot.cast.Savanna.build(mut g)?, fran: bloodshot.cast.Fran.build(mut g)?, lion: bloodshot.cast.Lion.build(mut g)?
+        curtain: bloodshot.cast.Curtain.build(mut g)?
     }
     let seq = bloodshot.Seq.new()
-    let cuts: Vec<u64> = []
-    for i in 0..VIEWS.len {
-        let _ = seq.beat(VIEWS[i])
-        seq.seek(bloodshot.ms((i + 1) * VIEW_MS))
-        if i > 0 { cuts.push(bloodshot.ms(i * VIEW_MS)) }
+    for (name, at) in [("Open", 0.0f32), ("Arrived", ARRIVED), ("Joy", JOY), ("Rock", ROCK), ("Inhale", ROAR.inhale), ("Roar", ROAR.roar), ("Quiet", ROAR.quiet)] {
+        seq.seek(bloodshot.ms((at * 1000.0).to_u64()))
+        let _ = seq.beat(name)
     }
+    seq.seek(bloodshot.ms((END * 1000.0).to_u64()))
     bloodshot.Scene<Set> {
-        title: "The savanna", duration_ns: bloodshot.ms(VIEWS.len * VIEW_MS), rig: move set, geometry: move g
-        spec: bloodshot.CanvasSpec.hd1080p60(), tl: seq.compile_timeline()?, audio: [], cuts
+        title: "The savanna", duration_ns: bloodshot.ms((END * 1000.0).to_u64()), rig: move set, geometry: move g
+        spec: bloodshot.CanvasSpec.hd1080p60(), tl: seq.compile_timeline()?, audio: [], cuts: [bloodshot.ms((ROCK * 1000.0).to_u64())]
     }
 }
 

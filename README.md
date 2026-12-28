@@ -72,6 +72,8 @@ lion.show(mut stage.scene3d, pose_at(seconds), [pose_at(seconds - lag[0]), pose_
 
 `films/lion_3d` shows him on the savanna at sunset, where he roars: `jaw`, `frown` and `puff` in his pose.
 
+`Roar` in `series/lion_moves.blood` adds a roar to any pose of the lion, and `bloodshot.cast.Frog` is the offended frog of the jungle.
+
 After changing a character, run `./studio test` and look at the film that shows them: `./studio beats fran_3d` and `fran_acts` for Fran, `lion_3d` for the lion.
 
 ## The sets
@@ -80,7 +82,7 @@ Places live in `series/` too, and work like the cast: `build` once, then `show` 
 
 | Set | Review it with | What the film controls |
 |---|---|---|
-| `bloodshot.cast.Jungle` | `./studio beats jungle` | `open` slides the leaves in front of the camera apart |
+| `bloodshot.cast.Jungle` | `./studio beats jungle` | `open` moves the leaves in front of the camera: 0 frames the path, 1 clears it, -1 covers the picture |
 | `bloodshot.cast.Savanna` | `./studio beats savanna` | `wind` leans the grass; `ROCK_TOP` is where the lion sits |
 | `bloodshot.cast.SoundMap` | `./studio beats sound_map` | `since`, the seconds after the roar: the wave crosses 8 km at 343 m/s |
 

@@ -171,6 +171,49 @@ priv fn vines(mut g: bloodshot.Geometry3D) -> bloodshot.MeshId {
     g.add(move m)
 }
 
+// ── Curtain ────────────────────────────────────────────────────────────────────
+
+priv fn foliage() -> bloodshot.Material3D { bloodshot.Material3D { albedo: v(1.0, 1.0, 1.0), roughness: 0.38, diffuse_transmission: 0.45, specular_weight: 0.7 } }
+
+/// Big leaves right in front of the camera. A shot that ends with them shut can cut to another set
+/// where they open, as long as both cameras stand at `CURTAIN_EYE`.
+@derive(Copy)
+pub struct Curtain { banana: bloodshot.MeshId, heart: bloodshot.MeshId }
+
+pub const CURTAIN_EYE: bloodshot.V3 = bloodshot.V3 { x: 0.0, y: 2.3, z: 12.4 }
+
+pub fn Curtain.build(mut g: bloodshot.Geometry3D) -> Curtain fails { bloodshot.Error } {
+    Curtain { banana: rosette(mut g, 11, 2.0, 0.0, 10.0)?, heart: rosette(mut g, 13, 1.3, 1.0, 50.0)? }
+}
+
+/// `open` is 0 where the leaves frame the picture, 1 where they are out of sight and -1 where they
+/// cover it.
+pub fn Curtain.show(set: Curtain, mut s: bloodshot.Scene3D, t: f32, open: f32) {
+    let apart = std.num.max<f32>(open, 0.0)
+    if apart < 1.0 {
+        for (x, y, z, roll, size) in [
+            (-3.0f32, 0.1f32, 7.7f32, -0.3f32, 0.95f32), (3.1f32, 0.0f32, 7.5f32, 0.34f32, 1.0f32), (-2.7f32, 4.75f32, 7.3f32, -2.5f32, 1.0f32), (2.5f32, 4.9f32, 7.5f32, 2.6f32, 0.95f32)
+            (-0.4f32, 5.1f32, 7.0f32, 3.1f32, 0.8f32)
+        ] {
+            let away: f32 = if x < 0.0 { -1.0 } else { 1.0 }
+            let turn = bloodshot.Transform3D {}.yaw(x).rotated_about(v(0.0, 0.0, 1.0), roll - 0.5 * away * apart)
+            let at = v(x + 5.0 * away * apart, y, z)
+            s.instance(if y > 0.2 { set.heart } else { set.banana }, breeze(bloodshot.Transform3D { origin: at, ..turn }.scaled(size, size, size), t + x, 0.02), foliage())
+        }
+    }
+    // The leaves that cover the picture come in from both sides and overlap in the middle.
+    let shut = std.num.max<f32>(-open, 0.0)
+    if shut <= 0.0 { return }
+    for i in 0..18 {
+        let k = i.to_f32()
+        let side: f32 = if i % 2 == 0 { -1.0 } else { 1.0 }
+        let at = v(side * (0.1 + 0.95 * (i / 6).to_f32() + 5.2 * (1.0 - shut)), 0.7 + 1.5 * ((i / 2) % 3).to_f32(), 8.6 + 0.25 * hash(k + 3.0))
+        // Each plant faces the camera like a rosette on a wall.
+        let turn = bloodshot.Transform3D {}.yaw(k * 1.3).rotated_about(v(1.0, 0.0, 0.0), 1.35).rotated_about(v(0.0, 0.0, 1.0), side * 0.9 * (1.0 - shut))
+        s.instance(set.heart, bloodshot.Transform3D { origin: at, ..turn }.scaled(1.15, 1.15, 1.15), foliage())
+    }
+}
+
 // ── Set ────────────────────────────────────────────────────────────────────────
 
 /// What shows between the trunks: bright green haze with soft leaves, brightest where the path ends.
@@ -229,24 +272,23 @@ priv fn soil(mut g: bloodshot.Geometry3D) -> bloodshot.MeshId fails { bloodshot.
 @derive(Copy)
 pub struct Jungle {
     haze: bloodshot.Map3D, soil: bloodshot.MeshId, trunk: bloodshot.MeshId, vines: bloodshot.MeshId, canopy: bloodshot.MeshId
-    banana: bloodshot.MeshId, heart: bloodshot.MeshId, fern: bloodshot.MeshId, card: bloodshot.MeshId
+    curtain: Curtain, fern: bloodshot.MeshId, card: bloodshot.MeshId
 }
 
 pub fn Jungle.build(mut g: bloodshot.Geometry3D) -> Jungle fails { bloodshot.Error } {
     Jungle {
         haze: green_haze(mut g)?, soil: soil(mut g)?, trunk: trunk(mut g)?, vines: vines(mut g), canopy: canopy(mut g)?
-        banana: rosette(mut g, 11, 2.0, 0.0, 10.0)?, heart: rosette(mut g, 13, 1.3, 1.0, 50.0)?, fern: fern(mut g)?, card: g.add(bloodshot.Mesh3D.panel())
+        curtain: Curtain.build(mut g)?, fern: fern(mut g)?, card: g.add(bloodshot.Mesh3D.panel())
     }
 }
 
 /// Light from the haze, for `Trace3D`.
 pub fn Jungle.dome(set: Jungle) -> bloodshot.Environment3D { bloodshot.Environment3D { image: set.haze, linear_filter: true, strength: 0.8 } }
 
-/// Draws the jungle at `t` seconds. `open` slides the leaves in front of the camera apart, from 0,
-/// where they frame the path, to 1, where they are out of sight.
+/// Draws the jungle at `t` seconds. `open` moves the `Curtain`.
 pub fn Jungle.show(set: Jungle, mut s: bloodshot.Scene3D, t: f32, open: f32) {
     let painted = bloodshot.Material3D { albedo: v(1.0, 1.0, 1.0), roughness: 0.9 }
-    let leaf = bloodshot.Material3D { albedo: v(1.0, 1.0, 1.0), roughness: 0.38, diffuse_transmission: 0.45, specular_weight: 0.7 }
+    let leaf = foliage()
     s.instance(set.soil, bloodshot.Transform3D {}, painted)
     s.instance(set.vines, bloodshot.Transform3D {}, bloodshot.Material3D { albedo: bloodshot.V3.srgb(98u8, 104u8, 48u8), roughness: 0.85 })
     for (x, z, turn, size) in [
@@ -262,7 +304,7 @@ pub fn Jungle.show(set: Jungle, mut s: bloodshot.Scene3D, t: f32, open: f32) {
         let x = side * (2.3 + 6.4 * hash(k + 71.0) * (0.45 + 0.03 * (4.0 - z)))
         let size = (0.6 + 0.5 * hash(k + 21.0)) * (0.75 + 0.1 * x.abs())
         let sway = breeze(bloodshot.Transform3D.at(v(x, 0.1, z)).yaw(k * 1.9).scaled(size, size, size), t + k, 0.02)
-        s.instance(if i % 5 == 0 || i % 5 == 3 { set.banana } else if i % 5 == 1 { set.heart } else { set.fern }, sway, leaf)
+        s.instance(if i % 5 == 0 || i % 5 == 3 { set.curtain.banana } else if i % 5 == 1 { set.curtain.heart } else { set.fern }, sway, leaf)
     }
     // Young trees fill the gaps between the trunks.
     for i in 0..20 {
@@ -277,16 +319,7 @@ pub fn Jungle.show(set: Jungle, mut s: bloodshot.Scene3D, t: f32, open: f32) {
         let at = v(-10.0 + 20.0 * hash(k + 5.0), 9.4 + 2.2 * hash(k + 15.0), 1.0 - 22.0 * hash(k + 25.0))
         s.instance(set.canopy, breeze(bloodshot.Transform3D.at(at).yaw(k).scaled(1.25, 1.25, 1.25), t + k, 0.012), leaf)
     }
-    // The curtain, close to the camera.
-    for (x, y, z, roll, size) in [
-        (-3.0f32, 0.1f32, 7.7f32, -0.3f32, 0.95f32), (3.1f32, 0.0f32, 7.5f32, 0.34f32, 1.0f32), (-2.7f32, 4.75f32, 7.3f32, -2.5f32, 1.0f32), (2.5f32, 4.9f32, 7.5f32, 2.6f32, 0.95f32)
-        (-0.4f32, 5.1f32, 7.0f32, 3.1f32, 0.8f32)
-    ] {
-        let away: f32 = if x < 0.0 { -1.0 } else { 1.0 }
-        let turn = bloodshot.Transform3D {}.yaw(x).rotated_about(v(0.0, 0.0, 1.0), roll - 0.5 * away * open)
-        let at = v(x + 5.0 * away * open, y, z)
-        s.instance(if y > 0.0 { set.heart } else { set.banana }, breeze(bloodshot.Transform3D { origin: at, ..turn }.scaled(size, size, size), t + x, 0.02), leaf)
-    }
+    set.curtain.show(mut s, t, open)
 }
 
 /// Sun through the roof from behind, and a soft card that opens the faces on the path.

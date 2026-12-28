@@ -1,4 +1,4 @@
-/// The map where the roar crosses 8 km in real time, to review the set of episode 1 before anyone acts in it.
+/// The roar crosses 8 km in real time, and blows the hat off a boy who was not expecting it.
 /// One scene unit is 40 cm.
 namespace bloodshot.sound_map
 
@@ -6,10 +6,73 @@ priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
 
 // ── Timing ─────────────────────────────────────────────────────────────────────
 
-/// When he roars. The wave takes the time that sound really needs, so nothing here may speed it up.
-priv const ROAR: f32 = 1.0
-priv const HEARD: f32 = ROAR + bloodshot.cast.ROAR_KM / bloodshot.cast.SOUND_KM_S
-priv const END: f32 = 26.0
+/// The lion roars at `roar`. The wave takes the time that sound really needs, so nothing here may
+/// speed it up.
+priv const ROAR: bloodshot.cast.Roar = bloodshot.cast.Roar { inhale: 0.6, roar: 1.6, quiet: 3.4 }
+priv const HEARD: f32 = ROAR.roar + bloodshot.cast.ROAR_KM / bloodshot.cast.SOUND_KM_S
+/// While it travels, Fran waits: he looks around, listens and gets bored.
+priv const LISTEN: f32 = 8.0
+priv const BORED: f32 = 14.0
+priv const END: f32 = 27.6
+
+// ── Acting ─────────────────────────────────────────────────────────────────────
+
+priv fn mix(a: f32, b: f32, u: f32) -> f32 { a + (b - a) * u }
+
+priv fn mix3(a: bloodshot.V3, b: bloodshot.V3, u: f32) -> bloodshot.V3 { a.mul(1.0 - u).add(b.mul(u)) }
+
+/// Both eyes shut at each of these times.
+priv fn blinks(t: f32, at: [f32]) -> f32 {
+    let shut: f32 = 0.0
+    for b in at { shut = std.num.max<f32>(shut, bloodshot.cast.blink(t, b)) }
+    shut
+}
+
+priv fn lion_at(t: f32) -> bloodshot.cast.LionPose {
+    // Afterwards he follows the wave with his eyes, rather pleased.
+    let proud = bloodshot.cast.arrive(t, 4.2, 0.5)
+    ROAR.pose(t, bloodshot.cast.LionPose {
+        at: bloodshot.cast.MAP_LION, turn: 0.75, head_yaw: 0.05 + 0.1 * proud + 0.04 * std.f32.sin(t * 1.1), head_tilt: -0.1 * proud, look_x: 0.2 * proud
+        lids: blinks(t, [0.3, 4.1, 7.7, 11.3, 15.2, 19.0, 22.4, 26.0]), stretch: 0.011 * std.f32.sin(t * 2.6), tail: 0.3 * std.f32.sin(t * 3.4)
+    })
+}
+
+/// The wind of the roar carries his hat up and away from the lion until it lands on the map.
+priv const FLIGHT_S: f32 = 1.25
+
+priv fn fran_at(t: f32) -> bloodshot.cast.FranPose {
+    let pose = body_at(t)
+    if t <= HEARD { return pose }
+    let landed = bloodshot.cast.MAP_FRAN.add(v(1.45, 0.06, 0.5))
+    bloodshot.cast.FranPose { hat_loose: .Some(bloodshot.cast.Fran.throw_hat(body_at(HEARD), landed, 1.5, ui.clamp01((t - HEARD) / FLIGHT_S))), ..pose }
+}
+
+priv fn body_at(t: f32) -> bloodshot.cast.FranPose {
+    let listen = bloodshot.cast.arrive(t, LISTEN, 0.5) - bloodshot.cast.arrive(t, LISTEN + 4.0, 0.4)
+    let bored = bloodshot.cast.arrive(t, BORED, 0.6) - bloodshot.cast.arrive(t, HEARD - 2.2, 0.4)
+    let blown = bloodshot.cast.arrive(t, HEARD, 0.22)
+    let settle = bloodshot.cast.arrive(t, HEARD + 1.5, 0.5)
+    let found = bloodshot.cast.arrive(t, HEARD + 1.6, 0.35)
+    let tap = std.num.max<f32>(std.f32.sin((t - BORED) * 9.0), 0.0) * bored
+    let turn: f32 = -0.6
+    bloodshot.cast.FranPose {
+        at: bloodshot.cast.MAP_FRAN, turn
+        bow: 0.1 * listen - 0.2 * blown + 0.18 * settle, lean: -0.14 * listen + 0.05 * bored, twist: -0.1 * listen
+        sink: 0.006 * std.f32.sin(t * 2.6) + 0.05 * bored + 0.06 * blown - 0.05 * settle
+        head_yaw: -0.25 + 0.2 * std.f32.sin(t * 0.9) * (1.0 - blown) * (1.0 - listen) + 0.3 * listen + 0.5 * found
+        head_nod: 0.12 * bored - 0.18 * blown + 0.16 * settle, head_tilt: -0.16 * listen + 0.14 * bored + 0.08 * found
+        look_x: 0.3 * std.f32.sin(t * 0.9 + 0.4) * (1.0 - listen) * (1.0 - blown) - 0.4 * listen, look_y: 0.35 * bored * (1.0 - blown)
+        lids: std.num.max<f32>(0.3 * bored * (1.0 - blown), blinks(t, [0.9, 3.0, 5.6, LISTEN - 0.05, 11.6, BORED - 0.05, 17.2, 20.3, HEARD + 1.55]))
+        brow: 0.5 * listen - 0.2 * bored + blown, squint: 0.6 * (1.0 - blown + settle)
+        lips: if t < HEARD { bloodshot.cast.Lips.Smile } else if t < HEARD + 1.62 { bloodshot.cast.Lips.Round } else { bloodshot.cast.Lips.Grin }
+        // A hand behind his ear, then both hands fly up, then one points at what he heard.
+        right_hand: mix3(mix3(v(-0.45, 0.9, 0.12), v(-0.62, 2.02, 0.16), listen), v(-0.7, 1.7, 0.3), blown)
+        left_hand: mix3(v(0.45, 0.9, 0.12), v(0.7, 1.7, 0.3), blown)
+        left_shape: if t > HEARD { bloodshot.cast.Hand.Open } else { bloodshot.cast.Hand.Relaxed }
+        right_shape: if t > HEARD || (t > LISTEN && t < LISTEN + 4.1) { bloodshot.cast.Hand.Open } else { bloodshot.cast.Hand.Relaxed }
+        right_roll: -0.3 * tap
+    }
+}
 
 // ── Picture ────────────────────────────────────────────────────────────────────
 
@@ -17,23 +80,19 @@ priv const END: f32 = 26.0
 priv struct Set { place: bloodshot.cast.SoundMap, fran: bloodshot.cast.Fran, lion: bloodshot.cast.Lion }
 
 priv fn expose(set: Set, mut s: bloodshot.Scene3D, t: f32) {
-    let eye = v(0.0, 12.5, 25.0)
-    let aim = v(0.0, 1.0, 0.1)
+    // The whole map first, so that 8 km looks far; then closer to Fran, who still has not heard it.
+    let near = bloodshot.cast.glide(t, HEARD - 5.0, 4.5)
+    let eye = mix3(v(0.0, 12.5, 25.0), v(14.0, 4.8, 12.0), near)
+    let aim = mix3(v(0.0, 1.0, 0.1), v(8.5, 1.6, 0.0), near)
     let lens = bloodshot.Camera3D.photograph(eye, aim, aim.sub(eye).length(), 0.06, 0.115, 5.6)
     s.begin_shutter(lens, lens, bloodshot.Trace3D {
         spp: 16u32, bounces: 6u32, denoise_passes: 3u32, coverage_filter: 0.6
         environment: v(0.34, 0.32, 0.34), zenith: v(0.3, 0.32, 0.36)
     })
-    set.place.show(mut s, t, t - ROAR)
-    let roar = bloodshot.cast.soft(ROAR - 0.1, ROAR + 0.1, t) * bloodshot.cast.soft(ROAR + 2.0, ROAR + 1.7, t)
-    let lion = bloodshot.cast.LionPose { at: bloodshot.cast.MAP_LION, turn: 0.75, jaw: roar, frown: roar, puff: roar, lids: 0.4 * roar }
-    set.lion.show(mut s, lion, [lion, lion])
-    let heard = bloodshot.cast.soft(HEARD, HEARD + 0.15, t)
-    set.fran.show(mut s, bloodshot.cast.FranPose {
-        at: bloodshot.cast.MAP_FRAN, turn: -0.6, head_yaw: -0.3, look_x: -0.3, brow: 0.3 + 0.7 * heard, squint: 0.6 * (1.0 - heard)
-        lips: if t < HEARD { bloodshot.cast.Lips.Smile } else { bloodshot.cast.Lips.Round }
-        hat_shift: v(0.3, 0.5, -0.35).mul(heard), hat_turn: v(-0.5, 0.0, -0.45).mul(heard)
-    })
+    set.place.show(mut s, t, t - ROAR.roar)
+    let lag = bloodshot.cast.MANE_LAG_S
+    set.lion.show(mut s, lion_at(t), [lion_at(t - lag[0]), lion_at(t - lag[1])])
+    set.fran.show(mut s, fran_at(t))
     set.place.light(mut s)
 }
 
@@ -57,7 +116,7 @@ priv fn film() -> bloodshot.Scene<Set> fails { bloodshot.Error } {
         place: bloodshot.cast.SoundMap.build(mut g)?, fran: bloodshot.cast.Fran.build(mut g)?, lion: bloodshot.cast.Lion.build(mut g)?
     }
     let seq = bloodshot.Seq.new()
-    for (name, at) in [("Quiet", 0.0f32), ("Roar", ROAR), ("Halfway", 0.5 * (ROAR + HEARD)), ("Heard", HEARD)] {
+    for (name, at) in [("Quiet", 0.0f32), ("Roar", ROAR.roar), ("Listen", LISTEN), ("Bored", BORED), ("Heard", HEARD)] {
         seq.seek(bloodshot.ms((at * 1000.0).to_u64()))
         let _ = seq.beat(name)
     }
