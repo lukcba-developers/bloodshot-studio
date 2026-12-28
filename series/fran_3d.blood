@@ -62,6 +62,9 @@ pub struct FranPose {
     /// Foot targets from the ground point.
     pub left_foot: bloodshot.V3 = bloodshot.V3 { x: 0.18, y: 0.0, z: 0.0 }
     pub right_foot: bloodshot.V3 = bloodshot.V3 { x: -0.18, y: 0.0, z: 0.0 }
+    /// How each foot tips, in radians: above 0 its heel lifts, below 0 its toes do.
+    pub left_roll: f32 = 0.0
+    pub right_roll: f32 = 0.0
     /// The hat's own offset and turn, for tipping it or blowing it away.
     pub hat_shift: bloodshot.V3 = bloodshot.V3 { x: 0.0, y: 0.0, z: 0.0 }
     pub hat_turn: bloodshot.V3 = bloodshot.V3 { x: 0.0, y: 0.0, z: 0.0 }
@@ -763,7 +766,7 @@ pub fn Fran.show(who: Fran, mut s: bloodshot.Scene3D, pose: FranPose) {
     show_head(who, mut s, stand.compose(trunk).compose(bloodshot.Transform3D { origin: NECK_JOINT, ..nod }), pose)
     for side in [-1.0f32, 1.0f32] {
         let mirror = v(side, 1.0, 1.0)
-        show_leg(who, mut s, stand, trunk.point(times(HIP, mirror)), if side > 0.0 { pose.left_foot } else { pose.right_foot }, side)
+        show_leg(who, mut s, stand, trunk.point(times(HIP, mirror)), if side > 0.0 { pose.left_foot } else { pose.right_foot }, if side > 0.0 { pose.left_roll } else { pose.right_roll }, side)
         show_arm(who, mut s, stand, trunk.point(times(SHOULDER, mirror)), pose, side)
     }
 }
@@ -836,8 +839,16 @@ priv fn show_head(who: Fran, mut s: bloodshot.Scene3D, head: bloodshot.Transform
     s.instance(who.band, hat, cloth(bloodshot.V3.srgb(206u8, 44u8, 44u8), 140.0))
 }
 
-priv fn show_leg(who: Fran, mut s: bloodshot.Scene3D, stand: bloodshot.Transform3D, hip: bloodshot.V3, foot: bloodshot.V3, side: f32) {
-    let (knee, ankle) = two_bones(hip, foot.add(v(0.0, ANKLE_UP, 0.0)), THIGH, SHIN, v(0.18 * side, 0.0, 1.0))
+priv fn tipped(roll: f32) -> bloodshot.Transform3D { bloodshot.Transform3D {}.rotated_about(v(1.0, 0.0, 0.0), roll) }
+
+/// The ankle of a foot that tips over its ball or over its heel, whichever stays on the ground.
+pub fn ankle_over(foot: bloodshot.V3, roll: f32) -> bloodshot.V3 {
+    let pivot = v(0.0, 0.0, if roll > 0.0 { 0.16 } else { -0.1 })
+    foot.add(pivot).add(tipped(roll).vector(v(0.0, ANKLE_UP, 0.0).sub(pivot)))
+}
+
+priv fn show_leg(who: Fran, mut s: bloodshot.Scene3D, stand: bloodshot.Transform3D, hip: bloodshot.V3, foot: bloodshot.V3, roll: f32, side: f32) {
+    let (knee, ankle) = two_bones(hip, ankle_over(foot, roll), THIGH, SHIN, v(0.18 * side, 0.0, 1.0))
     let upper = stand.compose(hanging(hip, knee))
     let lower = stand.compose(hanging(knee, ankle))
     s.instance(who.short_leg, upper, cloth(NAVY, 60.0))
@@ -845,7 +856,7 @@ priv fn show_leg(who: Fran, mut s: bloodshot.Scene3D, stand: bloodshot.Transform
     s.instance(who.shin, lower, skin(v(1.0, 1.0, 1.0)))
     if side > 0.0 { s.instance(who.plaster, lower, bloodshot.Material3D { albedo: v(1.0, 1.0, 1.0), roughness: 0.7 }) }
     s.instance(who.sock, lower, cloth(bloodshot.V3.srgb(244u8, 234u8, 212u8), 60.0))
-    let shoe = stand.compose(bloodshot.Transform3D { origin: ankle, ..bloodshot.Transform3D {}.yaw(0.2 * side) })
+    let shoe = stand.compose(bloodshot.Transform3D { origin: ankle, ..tipped(roll).compose(bloodshot.Transform3D {}.yaw(0.2 * side)) })
     s.instance(who.boot, shoe, leather(v(1.0, 1.0, 1.0)))
     s.instance(who.sole, shoe, bloodshot.Material3D { albedo: BROWN.mul(0.6), roughness: 0.8 })
     s.instance(who.laces, shoe, cloth(bloodshot.V3.srgb(238u8, 220u8, 180u8), 20.0))

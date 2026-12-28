@@ -1,0 +1,158 @@
+/// Fran walks in, looks for the lion, finds the viewer and says hello.
+/// One scene unit is 40 cm.
+namespace bloodshot.fran_acts
+
+priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
+
+// ── Look ───────────────────────────────────────────────────────────────────────
+
+priv const WALL: bloodshot.V3 = bloodshot.V3 { x: 0.72, y: 0.5, z: 0.3 }
+
+// ── Timing ─────────────────────────────────────────────────────────────────────
+
+// Seconds from the start.
+priv const STEPS_PER_S: f32 = 3.2
+/// He stretches on tiptoe to look far away.
+priv const PEEK: f32 = 3.6
+/// He bends down to look close.
+priv const STOOP: f32 = 4.5
+/// His eyes find the viewer.
+priv const FOUND: f32 = 5.4
+/// He leaves the ground, and comes back to it.
+priv const JUMP: f32 = 6.2
+priv const LAND: f32 = 6.62
+priv const WAVE: f32 = 6.75
+priv const REST: f32 = 8.7
+priv const END_MS: u64 = 9800
+
+// ── Acting ─────────────────────────────────────────────────────────────────────
+
+/// Which way he walks, and which way he faces to say hello.
+priv const HEADING: f32 = 1.2
+priv const HELLO: f32 = 0.08
+
+priv fn mix(a: f32, b: f32, u: f32) -> f32 { a + (b - a) * u }
+
+priv fn mix3(a: bloodshot.V3, b: bloodshot.V3, u: f32) -> bloodshot.V3 { a.mul(1.0 - u).add(b.mul(u)) }
+
+priv fn pose_at(t: f32) -> bloodshot.cast.FranPose {
+    let walk = bloodshot.cast.Walk { steps: 10, stride: 0.5 }
+    let way = walk.way(100.0)
+    let start = v(-0.35 - way * std.f32.sin(HEADING), 0.0, -way * std.f32.cos(HEADING))
+    let base = walk.pose(start, HEADING, t * STEPS_PER_S)
+
+    // One weight per idea. Each starts when the one before it lets go.
+    let peek = bloodshot.cast.arrive(t, PEEK, 0.45) - bloodshot.cast.arrive(t, STOOP - 0.1, 0.35)
+    let stoop = bloodshot.cast.arrive(t, STOOP, 0.5) - bloodshot.cast.arrive(t, FOUND + 0.12, 0.3)
+    let found = bloodshot.cast.arrive(t, FOUND + 0.08, 0.3)
+    let crouch = bloodshot.cast.arrive(t, JUMP - 0.24, 0.2) - bloodshot.cast.arrive(t, JUMP - 0.05, 0.12)
+    let up = ui.clamp01((t - JUMP) / (LAND - JUMP))
+    let air = 4.0 * up * (1.0 - up)
+    let since = std.num.max<f32>(t - LAND, 0.0)
+    let bounce = if since > 0.0 { std.f32.exp(-7.0 * since) * std.f32.sin(15.0 * since) } else { 0.0 }
+    let wave = bloodshot.cast.arrive(t, WAVE, 0.4) - bloodshot.cast.arrive(t, REST, 0.5)
+    let glad = bloodshot.cast.arrive(t, JUMP - 0.05, 0.25)
+
+    // On the ground both feet stay where they are; he only turns in the air.
+    let turn = mix(HEADING, HELLO, bloodshot.cast.glide(t, JUMP, 0.5 * (LAND - JUMP)) * (if up > 0.0 { 1.0 } else { 0.0 }))
+    let swing = std.f32.sin((t - WAVE) * 13.0) * wave
+    let breath = 0.006 * std.f32.sin(t * 2.6) * std.num.clamp<f32>(t - 3.3, 0.0, 1.0)
+    // Facing the viewer from his heading takes most of a quarter turn of the head; the hop undoes it.
+    let aside = found * (1.0 - bloodshot.cast.glide(t, JUMP, 0.4))
+    let glance = bloodshot.cast.arrive(t, FOUND, 0.12) * (1.0 - bloodshot.cast.glide(t, JUMP, 0.4))
+
+    let open = std.num.clamp<f32>(air + crouch * 0.3, 0.0, 1.0)
+    let left_hand = mix3(mix3(base.left_hand, v(0.5, 0.84, 0.3), stoop), v(0.6, 1.5, 0.26), open)
+    let right_hand = mix3(mix3(base.right_hand, v(-0.5, 0.84, 0.3), stoop), v(-0.6, 1.5, 0.26), open)
+    let hello = v(-0.74 - 0.08 * swing, 1.67 - 0.03 * swing, 0.2)
+
+    bloodshot.cast.FranPose {
+        at: base.at.add(v(0.0, 0.32 * air, 0.0)), turn
+        sink: base.sink - 0.07 * peek + 0.12 * stoop + 0.14 * crouch + 0.13 * bounce + breath
+        bow: base.bow - 0.05 * peek + 0.38 * stoop + 0.12 * crouch - 0.06 * air + 0.05 * bounce
+        lean: base.lean - 0.05 * wave
+        twist: base.twist - 0.22 * aside
+        head_yaw: base.head_yaw + 0.22 * peek - 0.42 * stoop - 0.72 * aside
+        head_nod: base.head_nod - 0.16 * peek + 0.12 * stoop - 0.05 * air + 0.1 * bounce
+        head_tilt: 0.1 * aside + 0.11 * wave
+        look_x: 0.4 * peek - 0.3 * stoop - 0.5 * glance, look_y: 0.35 * peek - 0.45 * stoop * (1.0 - glance)
+        lids: std.num.max<f32>(std.num.max<f32>(bloodshot.cast.blink(t, 1.6), bloodshot.cast.blink(t, STOOP - 0.12)), std.num.max<f32>(bloodshot.cast.blink(t, FOUND - 0.06), std.num.max<f32>(bloodshot.cast.blink(t, 7.6), bloodshot.cast.blink(t, 9.1))))
+        brow: 0.5 * peek - 0.35 * stoop + 0.9 * aside + 0.35 * wave
+        squint: 0.6 - 0.5 * aside
+        // The mouth changes behind a blink or inside a fast move, where the swap does not show.
+        lips: if t > FOUND && t < JUMP - 0.12 { bloodshot.cast.Lips.Round } else if t >= JUMP - 0.12 && t < REST + 0.45 { bloodshot.cast.Lips.Grin } else { bloodshot.cast.Lips.Smile }
+        left_hand, right_hand: mix3(right_hand, hello, wave)
+        right_palm: 0.9 * wave
+        left_shape: if t > JUMP && t < LAND + 0.1 { bloodshot.cast.Hand.Open } else { bloodshot.cast.Hand.Relaxed }
+        right_shape: if t > JUMP && t < REST + 0.2 { bloodshot.cast.Hand.Open } else { bloodshot.cast.Hand.Relaxed }
+        left_foot: base.left_foot.add(v(0.02 * glad, 0.1 * air, -0.06 * air)), right_foot: base.right_foot.add(v(-0.02 * glad, 0.05 * air, -0.02 * air))
+        left_roll: std.num.max<f32>(base.left_roll + 0.42 * peek + 0.5 * air, base.left_roll)
+        right_roll: std.num.max<f32>(base.right_roll + 0.42 * peek + 0.4 * air, base.right_roll)
+        // The hat is loose: it lags behind the jump and drops back on his head.
+        hat_shift: v(0.0, 0.1 * std.f32.sin(std.f32.PI * ui.clamp01((t - JUMP - 0.12) / 0.42)), 0.0)
+        hat_turn: v(-0.1 * bounce, 0.0, 0.0)
+        ..base
+    }
+}
+
+// ── Picture ────────────────────────────────────────────────────────────────────
+
+@derive(Copy)
+priv struct Set { fran: bloodshot.cast.Fran, wall: bloodshot.MeshId, card: bloodshot.MeshId }
+
+priv fn expose(set: Set, mut s: bloodshot.Scene3D, t: f32) {
+    // The camera leaves room for the jump and comes closer for the greeting.
+    let near = bloodshot.cast.glide(t, LAND - 0.05, 1.9)
+    let eye = v(mix(0.0, -0.2, near), mix(1.9, 2.1, near), mix(12.2, 7.7, near))
+    let aim = v(mix(0.0, -0.36, near), mix(1.66, 2.02, near), 0.0)
+    let lens = bloodshot.Camera3D.photograph(eye, aim, eye.z - 0.45, 0.06, 0.1875, 4.0)
+    s.begin_shutter(lens, lens, bloodshot.Trace3D {
+        spp: 24u32, bounces: 6u32, denoise_passes: 3u32, coverage_filter: 0.6
+        environment: v(0.34, 0.32, 0.34), zenith: v(0.2, 0.22, 0.28)
+    })
+    s.instance(set.wall, bloodshot.Transform3D {}, bloodshot.Material3D { albedo: WALL, roughness: 0.95 })
+    set.fran.show(mut s, pose_at(t))
+    // A large warm key opens the face, and a low sun behind him draws the outline.
+    s.area_light(set.card, v(3.6, 5.2, 6.4), v(0.0, 1.7, 0.0), v(0.0, 1.0, 0.0), 3.0, 3.0, v(620.0, 540.0, 450.0))
+    s.area_light_onesided(set.card, v(-4.2, 4.6, -2.6), v(0.0, 1.8, 0.0), v(0.0, 1.0, 0.0), 1.6, 2.4, v(420.0, 250.0, 120.0))
+}
+
+impl bloodshot.Painter for Set {
+    fn draw(set: Set, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {
+        v.stack("studio", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v =>
+            expose(set, mut stage.scene3d, bloodshot.secs(sample.t_ns))
+            stage.set_cinema_grade(bloodshot.gpu.CinemaGrade {
+                log_contrast: 1.12, bloom_threshold: 1.6, bloom_intensity: 0.04, bloom_radius_px: 24.0, star_intensity: 0.0
+                halation_intensity: 0.04, vignette: 0.16, grain: 0.0, grain_seed: 0u32, ca_px: 0.0
+            })
+        }
+    }
+}
+
+// ── Film ───────────────────────────────────────────────────────────────────────
+
+priv fn film() -> bloodshot.Scene<Set> fails { bloodshot.Error } {
+    let g = bloodshot.Geometry3D {}
+    let set = Set {
+        fran: bloodshot.cast.Fran.build(mut g)?
+        wall: g.add(bloodshot.Mesh3D.cyclorama(40.0, 10.0, -7.0, 3.0, 14.0)), card: g.add(bloodshot.Mesh3D.panel())
+    }
+    let seq = bloodshot.Seq.new()
+    for (name, at) in [("Walk", 0.0f32), ("Peek", PEEK), ("Stoop", STOOP), ("Found", FOUND), ("Jump", JUMP), ("Wave", WAVE), ("Rest", REST)] {
+        seq.seek(bloodshot.ms((at * 1000.0).to_u64()))
+        let _ = seq.beat(name)
+    }
+    seq.seek(bloodshot.ms(END_MS))
+    bloodshot.Scene<Set> {
+        title: "Fran says hello", duration_ns: bloodshot.ms(END_MS), rig: move set, geometry: move g
+        spec: bloodshot.CanvasSpec.hd1080p60(), tl: seq.compile_timeline()?, audio: []
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        try { bloodshot.run_cli(film()?) } catch {
+            e => { std.sys.Stdio.eprintln("fran_acts: ${e.detail}"); 1u8 }
+        }
+    }
+}

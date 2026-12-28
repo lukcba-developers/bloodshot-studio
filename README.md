@@ -60,6 +60,16 @@ fran.show(mut stage.scene3d, bloodshot.cast.FranPose { turn: 0.7, lips: bloodsho
 
 `./studio beats fran_3d` shows him from every side.
 
+He moves with the curves and the walk of `series/fran_moves.blood`. Each one is a function of time, and its result is a pose the film can change:
+
+```
+let walk = bloodshot.cast.Walk { steps: 10 }
+let pose = walk.pose(start, heading, seconds * 3.2)   // 3.2 steps per second
+fran.show(mut stage.scene3d, bloodshot.cast.FranPose { lids: bloodshot.cast.blink(seconds, 1.6), ..pose })
+```
+
+`films/fran_acts` is the example: he walks in, searches, jumps and says hello.
+
 After changing a character, run `./studio test` and look at `./studio beats cast_sheet`, which shows everyone acting.
 
 ## Learn more

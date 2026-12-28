@@ -1,0 +1,154 @@
+/// How Fran moves: timing curves and a walk that any episode can use. Everything is a pure function
+/// of time, so a frame looks the same whether the film plays or jumps to it.
+namespace bloodshot.cast
+
+// ── Timing ─────────────────────────────────────────────────────────────────────
+
+/// From 0 to 1 starting at `at`, for a body part that arrives, passes its mark a little and settles.
+pub fn arrive(t: f32, at: f32, seconds: f32) -> f32 {
+    let u = std.num.max<f32>(t - at, 0.0) / seconds
+    1.0 - std.f32.exp(-5.0 * u) * (std.f32.cos(5.5 * u) + 0.909 * std.f32.sin(5.5 * u))
+}
+
+/// From 0 to 1 starting at `at`, without passing its mark. For cameras.
+pub fn glide(t: f32, at: f32, seconds: f32) -> f32 {
+    let u = std.f32.TAU * std.num.max<f32>(t - at, 0.0) / seconds
+    1.0 - (1.0 + u) * std.f32.exp(-u)
+}
+
+/// How shut the eyes are during a blink that starts at `at`.
+pub fn blink(t: f32, at: f32) -> f32 { soft(at, at + 0.06, t) * (1.0 - soft(at + 0.08, at + 0.2, t)) }
+
+// ── Walk ───────────────────────────────────────────────────────────────────────
+
+/// A straight walk that ends standing, with the feet together one step after the last one.
+/// `gone` counts steps from 0 to `steps + 1`, and his left foot goes first.
+@derive(Copy)
+pub struct Walk {
+    pub steps: u64
+    pub stride: f32 = 0.46
+}
+
+/// One foot along the way: its distance from the start, its height and how it tips.
+@derive(Copy)
+priv struct Tread { along: f32, lift: f32, roll: f32 }
+
+priv const TOE_OFF: f32 = 0.55
+priv const HEEL_FIRST: f32 = 0.28
+/// Half the distance between the feet, seen from the front.
+priv const TRACK: f32 = 0.15
+
+/// How far he has come. He slows down over the last two steps.
+pub fn Walk.way(w: Walk, gone: f32) -> f32 {
+    let last = w.steps.to_f32() - 1.0
+    let x = std.num.clamp<f32>(gone - last, 0.0, 2.0)
+    w.stride * (std.num.min<f32>(gone, last) + x - 0.25 * x * x)
+}
+
+priv fn Walk.tread(w: Walk, gone: f32, left: bool) -> Tread {
+    let steps = w.steps.to_f32()
+    let end = w.stride * steps
+    if gone >= steps + 1.0 { return Tread { along: end, lift: 0.0, roll: 0.0 } }
+    let step = std.f32.floor(gone)
+    let u = gone - step
+    if (step.to_u64() % 2 == 0) == left {
+        let from = std.num.min<f32>(w.stride * (step - 0.5), end)
+        let to = std.num.min<f32>(w.stride * (step + 1.5), end)
+        let e = soft(0.0, 1.0, u)
+        let reach = (to - from) / (2.0 * w.stride)
+        Tread {
+            along: from + (to - from) * e, lift: 0.1 * (0.4 + 0.6 * reach) * std.f32.sin(std.f32.PI * u)
+            roll: TOE_OFF + (-heel_first(step, steps) - TOE_OFF) * e
+        }
+    } else {
+        let leaves = if step + 1.0 <= steps { TOE_OFF } else { 0.0 }
+        Tread {
+            along: std.num.min<f32>(w.stride * (step + 0.5), end), lift: 0.0
+            roll: leaves * soft(0.6, 1.0, u) - heel_first(step - 1.0, steps) * (1.0 - soft(0.0, 0.2, u))
+        }
+    }
+}
+
+/// How much the foot that swings during `step` lands on its heel. The ones that end the walk land flat.
+priv fn heel_first(step: f32, steps: f32) -> f32 { if step + 1.5 >= steps { 0.0 } else { HEEL_FIRST } }
+
+/// His pose after `gone` steps, walking from `start` in the direction he faces.
+pub fn Walk.pose(w: Walk, start: bloodshot.V3, turn: f32, gone: f32) -> FranPose {
+    let way = w.way(gone)
+    let left = w.tread(gone, true)
+    let right = w.tread(gone, false)
+    let going = 1.0 - soft(w.steps.to_f32() - 0.5, w.steps.to_f32() + 1.0, gone)
+    let beat = std.f32.cos(std.f32.PI * gone)
+    let twist = -0.13 * beat * going
+    // Each hand goes forward with the opposite foot.
+    let left_z = 0.1 - 0.85 * going * (left.along - way)
+    let right_z = 0.1 - 0.85 * going * (right.along - way)
+    FranPose {
+        at: start.add(v(std.f32.sin(turn), 0.0, std.f32.cos(turn)).mul(way)), turn
+        sink: going * (0.025 + 0.03 * std.f32.cos(std.f32.TAU * gone))
+        bow: 0.06 * going, lean: -0.045 * going * std.f32.sin(std.f32.PI * gone), twist, head_yaw: -0.9 * twist
+        head_nod: 0.03 * going * std.f32.sin(std.f32.TAU * gone)
+        left_hand: v(0.45, 0.9 + 1.1 * left_z * left_z, left_z), right_hand: v(-0.45, 0.9 + 1.1 * right_z * right_z, right_z)
+        left_foot: v(TRACK, left.lift, left.along - way), right_foot: v(-TRACK, right.lift, right.along - way)
+        left_roll: left.roll, right_roll: right.roll
+    }
+}
+
+test "cast.Walk: a foot on the ground never slides" {
+    let w = Walk { steps: 6 }
+    for left in [true, false] {
+        for i in 1..701 {
+            let a = w.tread((i - 1).to_f32() / 100.0, left)
+            let b = w.tread(i.to_f32() / 100.0, left)
+            if a.lift < 0.0001 && b.lift < 0.0001 { assert (a.along - b.along).abs() < 0.0001 }
+        }
+    }
+}
+
+test "cast.Walk: nothing jumps from one frame to the next" {
+    let w = Walk { steps: 6 }
+    for i in 1..751 {
+        let a = w.pose(v(0.0, 0.0, 0.0), 0.0, (i - 1).to_f32() / 100.0)
+        let b = w.pose(v(0.0, 0.0, 0.0), 0.0, i.to_f32() / 100.0)
+        assert a.left_foot.sub(b.left_foot).length() < 0.03 && a.right_foot.sub(b.right_foot).length() < 0.03
+        assert (a.left_roll - b.left_roll).abs() < 0.06 && (a.right_roll - b.right_roll).abs() < 0.06
+        assert a.left_hand.sub(b.left_hand).length() < 0.03 && (a.sink - b.sink).abs() < 0.01
+        assert b.at.z >= a.at.z
+    }
+}
+
+test "cast.Walk: his legs reach both feet at every step, also with a long stride" {
+    for stride in [0.3f32, 0.46f32, 0.5f32] {
+        let w = Walk { steps: 6, stride }
+        for i in 0..701 {
+            let pose = w.pose(v(0.0, 0.0, 0.0), 0.0, i.to_f32() / 100.0)
+            for left in [true, false] {
+                let hip = v(if left { HIP.x } else { -HIP.x }, HIP.y - pose.sink, HIP.z)
+                let foot = if left { ankle_over(pose.left_foot, pose.left_roll) } else { ankle_over(pose.right_foot, pose.right_roll) }
+                assert foot.sub(hip).length() < THIGH + SHIN
+            }
+        }
+    }
+}
+
+test "cast.Walk: it ends standing still, with the feet together" {
+    let w = Walk { steps: 6 }
+    let pose = w.pose(v(0.0, 0.0, 0.0), 0.0, 7.0)
+    assert (pose.at.z - 6.0 * w.stride).abs() < 0.0001
+    assert (pose.left_foot.z - pose.right_foot.z).abs() < 0.0001 && pose.left_foot.y < 0.0001
+    assert pose.left_roll.abs() + pose.right_roll.abs() + pose.sink.abs() < 0.0001
+}
+
+test "cast.ankle_over: the ball stays put when the heel lifts, and the heel when the toes do" {
+    let foot = v(0.1, 0.0, 0.3)
+    assert ankle_over(foot, 0.0).sub(v(0.1, 0.17, 0.3)).length() < 0.0001
+    let ball = foot.add(v(0.0, 0.0, 0.16))
+    assert (ankle_over(foot, 0.5).sub(ball).length() - ankle_over(foot, 0.0).sub(ball).length()).abs() < 0.0001
+    assert ankle_over(foot, 0.5).y > ankle_over(foot, 0.0).y
+}
+
+test "cast.arrive: starts at rest, ends on its mark" {
+    assert arrive(1.0, 1.0, 0.4).abs() < 0.0001 && arrive(0.2, 1.0, 0.4).abs() < 0.0001
+    assert (arrive(3.0, 1.0, 0.4) - 1.0).abs() < 0.001
+    assert (glide(9.0, 1.0, 1.0) - 1.0).abs() < 0.001
+}
