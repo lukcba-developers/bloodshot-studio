@@ -74,6 +74,16 @@ lion.show(mut stage.scene3d, pose_at(seconds), [pose_at(seconds - lag[0]), pose_
 
 After changing a character, run `./studio test` and look at the film that shows them: `./studio beats fran_3d` and `fran_acts` for Fran, `lion_3d` for the lion.
 
+## The sets
+
+Places live in `series/` too, and work like the cast: `build` once, then `show` and `light` on every frame. The jungle and the savanna also have a `dome`, the sky for `Trace3D`.
+
+| Set | Review it with | What the film controls |
+|---|---|---|
+| `bloodshot.cast.Jungle` | `./studio beats jungle` | `open` slides the leaves in front of the camera apart |
+| `bloodshot.cast.Savanna` | `./studio beats savanna` | `wind` leans the grass; `ROCK_TOP` is where the lion sits |
+| `bloodshot.cast.SoundMap` | `./studio beats sound_map` | `since`, the seconds after the roar: the wave crosses 8 km at 343 m/s |
+
 ## Learn more
 
 - [Conventions](docs/conventions.md): how to write Blood and organize a film here

@@ -1,0 +1,185 @@
+/// An explorer's map where the roar travels 8 km from the lion to Fran at its real speed. The cast
+/// stands on it like figurines. One scene unit is 40 cm.
+namespace bloodshot.cast
+
+/// Speed of sound in warm air, in kilometers per second.
+pub const SOUND_KM_S: f32 = 0.343
+pub const ROAR_KM: f32 = 8.0
+
+/// Units of the map that stand for one kilometer.
+priv const KM: f32 = 2.25
+/// Where each of them stands. The roar leaves from the lion.
+pub const MAP_LION: bloodshot.V3 = bloodshot.V3 { x: -9.0, y: 0.0, z: 0.0 }
+pub const MAP_FRAN: bloodshot.V3 = bloodshot.V3 { x: 9.0, y: 0.0, z: 0.0 }
+
+priv const HALF_X: f32 = 11.8
+priv const HALF_Z: f32 = 5.6
+
+/// How far the roar is, in kilometers, `since` seconds after it left.
+pub fn roar_km(since: f32) -> f32 { SOUND_KM_S * std.num.max<f32>(since, 0.0) }
+
+// ── Paper ──────────────────────────────────────────────────────────────────────
+
+priv fn river_z(x: f32) -> f32 { -3.1 + 0.9 * std.f32.sin(x * 0.55 + 0.6) + 0.35 * std.f32.sin(x * 1.3) }
+
+/// The sheet: painted plains, a river, hills at the back and the dotted way from one to the other.
+priv fn sheet(mut g: bloodshot.Geometry3D) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let mesh = bloodshot.Mesh3D {}
+    let nx: u64 = 640
+    let nz: u64 = 304
+    let paint: Vec<bloodshot.Paint3D> = []
+    let paper = bloodshot.V3.srgb(240u8, 212u8, 156u8)
+    for i in 0..nz + 1 {
+        for j in 0..nx + 1 {
+            let x = HALF_X * (2.0 * j.to_f32() / nx.to_f32() - 1.0)
+            let z = HALF_Z * (1.0 - 2.0 * i.to_f32() / nz.to_f32())
+            let grain = noise(x * 3.0 + 60.0, 1.0, z * 3.0 + 60.0)
+            let hill = soft(-3.9, -5.2, z) * noise(x * 0.7 + 30.0, 5.0, 3.0)
+            mesh.vertex(v(x, 1.1 * hill * soft(-5.6, -5.1, z) + 0.03 * noise(x * 0.8 + 70.0, 2.0, z * 0.8 + 70.0), z), v(0.0, 1.0, 0.0), j.to_f32() / nx.to_f32(), i.to_f32() / nz.to_f32())
+            let edge = std.num.min<f32>(HALF_X - x.abs(), HALF_Z - z.abs()) + 0.3 * (noise(x * 1.7 + 80.0, 3.0, z * 1.7 + 80.0) - 0.5)
+            let tint = lerp(paper.mul(0.9), paper, grain)
+            let plain = lerp(bloodshot.V3.srgb(226u8, 170u8, 74u8), bloodshot.V3.srgb(240u8, 194u8, 98u8), grain)
+            tint = lerp(tint, plain, soft(0.45, 0.6, edge))
+            tint = lerp(tint, bloodshot.V3.srgb(166u8, 160u8, 74u8), soft(0.45, 0.6, edge) * soft(0.1, 0.5, hill))
+            let shore = (z - river_z(x)).abs()
+            tint = lerp(tint, bloodshot.V3.srgb(250u8, 226u8, 160u8), soft(0.5, 0.42, shore) * soft(0.4, 0.5, edge))
+            tint = lerp(tint, bloodshot.V3.srgb(74u8, 160u8, 196u8), soft(0.36, 0.31, shore) * soft(0.4, 0.5, edge))
+            let dash = (x + 40.0) / 0.5 - std.f32.floor((x + 40.0) / 0.5)
+            let dot = soft(0.1, 0.07, z.abs()) * soft(0.2, 0.26, dash) * soft(0.8, 0.74, dash) * soft(7.4, 7.3, x.abs())
+            tint = lerp(tint, bloodshot.V3.srgb(150u8, 62u8, 40u8), dot)
+            tint = lerp(tint, bloodshot.V3.srgb(176u8, 128u8, 74u8), soft(0.16, 0.0, edge))
+            paint.push(bloodshot.Paint3D { tint, source: v(x, 0.0, z) })
+        }
+    }
+    for i in 0..nz {
+        for j in 0..nx {
+            let a = i * (nx + 1) + j
+            mesh.triangle(a, a + 1, a + nx + 1)
+            mesh.triangle(a + nx + 1, a + 1, a + nx + 2)
+        }
+    }
+    bloodshot.mesh_recompute_normals(mut mesh)
+    g.painted_mesh(move mesh, paint.view_of())?
+}
+
+// ── Numbers ────────────────────────────────────────────────────────────────────
+
+/// Strokes of the digits 1 to 8 in a box 1 wide and 1.6 tall.
+priv fn strokes(digit: u64) -> Vec<(f32, f32)> {
+    match digit {
+        1 => [(0.22, 1.25), (0.55, 1.6), (0.55, 0.0)]
+        2 => [(0.05, 1.25), (0.2, 1.52), (0.5, 1.6), (0.82, 1.48), (0.92, 1.18), (0.78, 0.85), (0.05, 0.0), (0.95, 0.0)]
+        3 => [(0.08, 1.45), (0.45, 1.6), (0.82, 1.45), (0.85, 1.1), (0.42, 0.86), (0.88, 0.65), (0.92, 0.3), (0.62, 0.02), (0.25, 0.02), (0.04, 0.2)]
+        4 => [(0.7, 0.0), (0.7, 1.6), (0.04, 0.5), (0.98, 0.5)]
+        5 => [(0.88, 1.6), (0.18, 1.6), (0.12, 0.92), (0.5, 1.02), (0.85, 0.82), (0.93, 0.45), (0.7, 0.08), (0.35, 0.0), (0.05, 0.16)]
+        6 => [(0.78, 1.58), (0.38, 1.25), (0.1, 0.75), (0.08, 0.35), (0.32, 0.03), (0.68, 0.03), (0.92, 0.32), (0.85, 0.7), (0.5, 0.86), (0.16, 0.62)]
+        7 => [(0.05, 1.6), (0.95, 1.6), (0.35, 0.0)]
+        _ => [(0.5, 0.86), (0.16, 1.08), (0.18, 1.45), (0.5, 1.6), (0.82, 1.45), (0.84, 1.08), (0.5, 0.86), (0.1, 0.6), (0.08, 0.22), (0.35, 0.0), (0.65, 0.0), (0.92, 0.22), (0.9, 0.6), (0.5, 0.86)]
+    }
+}
+
+/// A chubby clay number that stands on y = 0, centered.
+priv fn number(mut g: bloodshot.Geometry3D, digit: u64) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let ops: Vec<bloodshot.SdfOp3D> = []
+    let path = strokes(digit)
+    for i in 1..path.len() {
+        let (ax, ay) = path[i - 1]
+        let (bx, by) = path[i]
+        ops.push(.Capsule { a: v(ax - 0.5, ay + 0.17, 0.0), b: v(bx - 0.5, by + 0.17, 0.0), radius: 0.17 })
+        if i > 1 { ops.push(.SmoothUnion { k: 0.03 }) }
+    }
+    g.add(solid(ops.view_of(), v(-0.8, -0.1, -0.3), v(0.8, 2.1, 0.3), 0.03)?)
+}
+
+// ── Wave ───────────────────────────────────────────────────────────────────────
+
+/// Arcs of the wave are built for every radius, so they keep their thickness and end at the edge of
+/// the sheet while they grow.
+priv const ARCS: u64 = 380
+priv const ARC_STEP: f32 = 0.05
+
+priv fn arc(mut g: bloodshot.Geometry3D, r: f32) -> bloodshot.MeshId {
+    let reach = std.f32.asin(std.num.min<f32>((HALF_Z - 0.7) / r, 0.84))
+    let knots: Vec<bloodshot.Sweep3D> = []
+    for i in 0..25 {
+        let c = i.to_f32() / 12.0 - 1.0
+        let thick = 0.02 + 0.13 * std.f32.sqrt(std.num.max<f32>(1.0 - c * c * c * c, 0.0))
+        knots.push(bloodshot.section3d(v(r * std.f32.cos(c * reach), 0.0, r * std.f32.sin(c * reach)), thick, thick))
+    }
+    let m = bloodshot.Mesh3D {}
+    m.sweep(knots.view_of(), v(0.0, 1.0, 0.0), 12, 3)
+    g.add(move m)
+}
+
+// ── Set ────────────────────────────────────────────────────────────────────────
+
+@derive(Copy)
+pub struct SoundMap {
+    sheet: bloodshot.MeshId, roll: bloodshot.MeshId, wall: bloodshot.MeshId, card: bloodshot.MeshId, tree: Acacia
+    /// The first of eight numbers and the first arc: the rest follow in the bank.
+    first_number: bloodshot.MeshId, first_arc: bloodshot.MeshId
+}
+
+pub fn SoundMap.build(mut g: bloodshot.Geometry3D) -> SoundMap fails { bloodshot.Error } {
+    let roll = bloodshot.Mesh3D {}
+    roll.sweep([bloodshot.section3d(v(0.0, 0.0, -HALF_Z), 0.42, 0.42), bloodshot.section3d(v(0.0, 0.0, 0.0), 0.42, 0.42), bloodshot.section3d(v(0.0, 0.0, HALF_Z), 0.42, 0.42)], v(1.0, 0.0, 0.0), 40, 4)
+    let first_number = number(mut g, 1)?
+    for digit in 2..9 { let _ = number(mut g, digit)? }
+    let first_arc = arc(mut g, ARC_STEP * 10.0)
+    for i in 1..ARCS { let _ = arc(mut g, ARC_STEP * (i + 10).to_f32()) }
+    SoundMap {
+        sheet: sheet(mut g)?, roll: g.add(move roll), wall: g.add(bloodshot.Mesh3D.cyclorama(120.0, 30.0, -22.0, 8.0, 40.0)), card: g.add(bloodshot.Mesh3D.panel())
+        tree: Acacia.build(mut g)?, first_number, first_arc
+    }
+}
+
+/// Draws the map `since` seconds after the roar. Before 0 it is quiet.
+pub fn SoundMap.show(set: SoundMap, mut s: bloodshot.Scene3D, t: f32, since: f32) {
+    let white = v(1.0, 1.0, 1.0)
+    let paper = bloodshot.Material3D { albedo: white, roughness: 0.85 }
+    s.instance(set.wall, bloodshot.Transform3D.at(v(0.0, -0.1, 0.0)), bloodshot.Material3D { albedo: v(0.3, 0.13, 0.065), roughness: 0.8 })
+    s.instance(set.sheet, bloodshot.Transform3D {}, paper)
+    for side in [-1.0f32, 1.0f32] {
+        s.instance(set.roll, bloodshot.Transform3D.at(v(side * (HALF_X + 0.1), 0.34, 0.0)), bloodshot.Material3D { albedo: bloodshot.V3.srgb(232u8, 200u8, 142u8), roughness: 0.85 })
+    }
+    for (x, z, turn, size) in [(-5.6f32, -4.0f32, 0.3f32, 0.62f32), (-1.6f32, -4.6f32, 1.7f32, 0.5f32), (3.2f32, -1.7f32, 2.6f32, 0.6f32), (6.0f32, -4.3f32, 0.9f32, 0.66f32), (-4.2f32, -1.5f32, 2.2f32, 0.5f32)] {
+        set.tree.show(mut s, bloodshot.Transform3D.at(v(x, 0.0, z)).yaw(turn).scaled(size, size, size), t)
+    }
+
+    let gone = roar_km(since)
+    for i in 0..8 {
+        let km = (i + 1).to_f32()
+        // Each number hops and lights up as the wave goes by.
+        let after = (gone - km) / SOUND_KM_S
+        let lit = soft(-0.05, 0.12, after)
+        let hop = if after > 0.0 { 0.5 * std.f32.exp(-4.0 * after) * std.f32.sin(9.0 * after).abs() } else { 0.0 }
+        let at = v(MAP_LION.x + KM * km, 0.04 + hop, 3.2)
+        let clay = lerp(bloodshot.V3.srgb(116u8, 76u8, 54u8), bloodshot.V3.srgb(244u8, 92u8, 40u8), lit)
+        s.instance(bloodshot.MeshId { index: set.first_number.index + i.to_u32() }, bloodshot.Transform3D.at(at).pitch(-0.16).scaled(0.82, 0.82, 0.82), bloodshot.Material3D { albedo: clay, roughness: 0.5, clearcoat: 0.3 })
+    }
+
+    // The front carries the true distance; three softer arcs follow it.
+    for i in 0..4 {
+        let r = KM * gone - 0.62 * i.to_f32()
+        if r < ARC_STEP * 10.0 || gone <= 0.0 { continue }
+        let k = (r / ARC_STEP + 0.5).to_u64() - 10
+        if k >= ARCS { continue }
+        let fit = r / (ARC_STEP * (k + 10).to_f32())
+        let low = 1.0 - 0.2 * i.to_f32()
+        let teal = lerp(bloodshot.V3.srgb(28u8, 186u8, 190u8), bloodshot.V3.srgb(150u8, 214u8, 200u8), 0.3 * i.to_f32())
+        s.instance(bloodshot.MeshId { index: set.first_arc.index + k.to_u32() }, bloodshot.Transform3D.at(MAP_LION.add(v(0.0, 0.12 * low, 0.0))).scaled(fit, low, fit), bloodshot.Material3D { albedo: teal, roughness: 0.3, clearcoat: 0.6, emission: teal.mul(0.4) })
+    }
+}
+
+/// The same warm key and low sun that light Fran in his own film.
+pub fn SoundMap.light(set: SoundMap, mut s: bloodshot.Scene3D) {
+    s.area_light(set.card, v(9.0, 15.0, 15.0), v(0.0, 0.5, 0.0), v(0.0, 1.0, 0.0), 8.0, 8.0, v(5200.0, 4600.0, 3800.0))
+    s.area_light_onesided(set.card, v(-14.0, 12.0, -10.0), v(0.0, 0.5, 0.0), v(0.0, 1.0, 0.0), 5.0, 6.0, v(3000.0, 1900.0, 950.0))
+}
+
+test "cast.SoundMap: the roar takes 23 seconds to reach him, and lands at his feet" {
+    let arrival = ROAR_KM / SOUND_KM_S
+    assert arrival > 23.0 && arrival < 23.5
+    assert (MAP_LION.x + KM * roar_km(arrival) - MAP_FRAN.x).abs() < 0.001
+    assert roar_km(-1.0) == 0.0
+}
