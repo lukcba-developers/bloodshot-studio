@@ -115,7 +115,7 @@ list_films() {
 # only copies that match their film and compiled against the current series/. A dropped copy
 # returns when that film is next used.
 unstage_stale_films() {
-  local file name staged binary
+  local file name staged binary tracked
   for file in "$ROOT"/films/*/film.blood; do
     name="$(basename "$(dirname "$file")")"
     staged="$FLAGSHIP/$name.blood"
@@ -131,7 +131,9 @@ unstage_stale_films() {
   for staged in "$FLAGSHIP"/*.blood; do
     name="$(basename "$staged" .blood)"
     [[ ! -f "$ROOT/films/$name/film.blood" && -d "$ROOT/out/$name" ]] || continue
-    [[ -n "$(git -C "$ENGINE" ls-files "src/examples/flagship/$name.blood")" ]] || rm -f "$staged"
+    # If git cannot tell whose file it is, keep it.
+    tracked="$(git -C "$ENGINE" ls-files "src/examples/flagship/$name.blood")" || continue
+    [[ -n "$tracked" ]] || rm -f "$staged"
   done
 }
 
