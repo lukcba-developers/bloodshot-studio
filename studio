@@ -126,6 +126,13 @@ unstage_stale_films() {
       rm -f "$staged"
     fi
   done
+  # A film that left films/ (deleted, or on another branch) has no source to compare with. Its
+  # out/ folder shows that the copy was made here, so files from anyone else stay.
+  for staged in "$FLAGSHIP"/*.blood; do
+    name="$(basename "$staged" .blood)"
+    [[ ! -f "$ROOT/films/$name/film.blood" && -d "$ROOT/out/$name" ]] || continue
+    [[ -n "$(git -C "$ENGINE" ls-files "src/examples/flagship/$name.blood")" ]] || rm -f "$staged"
+  done
 }
 
 # Films cannot import each other, but all of them can import the engine's stage kit, so the shared
