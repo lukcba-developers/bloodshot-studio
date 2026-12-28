@@ -3,260 +3,7 @@ namespace bloodshot.lion_3d
 
 priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
 
-priv fn lerp(a: bloodshot.V3, b: bloodshot.V3, u: f32) -> bloodshot.V3 { a.mul(1.0 - u).add(b.mul(u)) }
-
-/// 0 below `lo`, 1 above `hi`, smooth between.
-priv fn soft(lo: f32, hi: f32, x: f32) -> f32 {
-    let u = ui.clamp01((x - lo) / (hi - lo))
-    u * u * (3.0 - 2.0 * u)
-}
-
-/// Repeatable noise from 0 to 1.
-priv fn hash(n: f32) -> f32 {
-    let s = std.f32.sin(n * 12.9898 + 4.1414) * 43758.547
-    s - std.f32.floor(s)
-}
-
-// ── Model ──────────────────────────────────────────────────────────────────────
-
-priv const NECK: bloodshot.V3 = bloodshot.V3 { x: 0.0, y: 2.0, z: 0.1 }
-priv const SKULL: bloodshot.V3 = bloodshot.V3 { x: 0.0, y: 2.55, z: 0.25 }
-
-priv fn ball(mut ops: Vec<bloodshot.SdfOp3D>, center: bloodshot.V3, radius: f32, k: f32) {
-    ops.push(.Sphere { center, radius })
-    ops.push(.SmoothUnion { k })
-}
-
-priv fn rod(mut ops: Vec<bloodshot.SdfOp3D>, a: bloodshot.V3, b: bloodshot.V3, radius: f32, k: f32) {
-    ops.push(.Capsule { a, b, radius })
-    ops.push(.SmoothUnion { k })
-}
-
-priv fn body_ops() -> Vec<bloodshot.SdfOp3D> {
-    let ops: Vec<bloodshot.SdfOp3D> = [.Sphere { center: v(0.0, 0.78, -0.42), radius: 0.78 }]
-    ball(mut ops, v(0.0, 1.42, -0.02), 0.62, 0.35)
-    ball(mut ops, v(0.0, 1.9, 0.05), 0.46, 0.3)
-    for s in [-1.0f32, 1.0f32] {
-        ball(mut ops, v(s * 0.66, 0.48, -0.18), 0.47, 0.16)
-        rod(mut ops, v(s * 0.34, 1.25, 0.34), v(s * 0.36, 0.24, 0.52), 0.2, 0.12)
-        rod(mut ops, v(s * 0.36, 0.13, 0.56), v(s * 0.37, 0.12, 0.72), 0.2, 0.08)
-        rod(mut ops, v(s * 0.82, 0.12, 0.1), v(s * 0.9, 0.11, 0.5), 0.17, 0.1)
-        // Toes.
-        for t in [-1.0f32, 0.0f32, 1.0f32] {
-            ball(mut ops, v(s * 0.37 + t * 0.115, 0.1, 0.87 - 0.03 * t.abs()), 0.088, 0.035)
-            ball(mut ops, v(s * 0.91 + t * 0.095, 0.09, 0.63 - 0.03 * t.abs()), 0.075, 0.035)
-        }
-    }
-    let tail = [v(0.35, 0.3, -1.0), v(0.95, 0.16, -0.98), v(1.42, 0.3, -0.8), v(1.62, 0.68, -0.66), v(1.6, 1.08, -0.62)]
-    for i in 0..4 { rod(mut ops, tail[i], tail[i + 1], 0.085, 0.08) }
-    ops
-}
-
-priv fn head_ops() -> Vec<bloodshot.SdfOp3D> {
-    let ops: Vec<bloodshot.SdfOp3D> = [.Sphere { center: SKULL, radius: 0.78 }]
-    for s in [-1.0f32, 1.0f32] {
-        ball(mut ops, v(s * 0.33, 2.32, 0.52), 0.43, 0.2)
-        // Brow.
-        ball(mut ops, v(s * 0.3, 2.93, 0.72), 0.2, 0.2)
-    }
-    rod(mut ops, v(0.0, 2.72, 0.86), v(0.0, 2.46, 1.06), 0.17, 0.16)
-    ball(mut ops, v(0.0, 2.12, 0.86), 0.2, 0.1)
-    for s in [-1.0f32, 1.0f32] { ball(mut ops, v(s * 0.165, 2.27, 1.02), 0.235, 0.05) }
-    for s in [-1.0f32, 1.0f32] {
-        ops.push(.Sphere { center: v(s * 0.6, 3.16, 0.4), radius: 0.29 })
-        ops.push(.Sphere { center: v(s * 0.63, 3.19, 0.64), radius: 0.22 })
-        ops.push(.SmoothSubtract { k: 0.07 })
-        ops.push(.SmoothUnion { k: 0.08 })
-    }
-    ops
-}
-
-/// The first point of a solid met when looking at it from the front.
-priv fn front(ops: [bloodshot.SdfOp3D], x: f32, y: f32) -> bloodshot.V3 fails { bloodshot.Error } {
-    let z: f32 = 2.0
-    for _ in 0..200 {
-        let d = bloodshot.sdf_eval(ops, v(x, y, z))?
-        if d < 0.002 { break }
-        z -= d * 0.7
-    }
-    v(x, y, z)
-}
-
-/// How cream the coat is at `p`, from 0 to 1.
-priv fn cream_at(p: bloodshot.V3, head: bool) -> f32 {
-    if head {
-        let side = v(p.x.abs(), p.y, p.z)
-        let muzzle = 1.0 - soft(0.36, 0.5, side.sub(v(0.13, 2.2, 1.02)).length())
-        let eye = 0.8 * (1.0 - soft(0.29, 0.4, side.sub(v(0.31, 2.62, 0.93)).length()))
-        return std.num.max<f32>(muzzle, eye)
-    }
-    let belly = v(p.x * 1.5, (p.y - 1.25) * 0.75, p.z - 0.62)
-    std.num.max<f32>(1.0 - soft(0.34, 0.6, belly.length()), 0.55 * soft(0.3, 0.05, p.y) * soft(0.3, 0.6, p.z))
-}
-
-priv fn painted(mut g: bloodshot.Geometry3D, mesh: bloodshot.Mesh3D, head: bool) -> bloodshot.MeshId fails { bloodshot.Error } {
-    let fur = bloodshot.V3.srgb(196u8, 116u8, 46u8)
-    let cream = bloodshot.V3.srgb(226u8, 190u8, 142u8)
-    let ear = bloodshot.V3.srgb(226u8, 138u8, 110u8)
-    let paint = Vec.with_capacity<bloodshot.Paint3D>(mesh.positions.len())
-    for p in mesh.positions {
-        let tint = lerp(fur, cream, cream_at(p, head))
-        if head {
-            let side = v(p.x.abs(), p.y, p.z)
-            tint = lerp(tint, ear, 1.0 - soft(0.2, 0.27, side.sub(v(0.63, 3.18, 0.58)).length()))
-        }
-        paint.push(bloodshot.Paint3D { tint, source: p })
-    }
-    g.painted_mesh(mesh.clone(), paint.view_of())?
-}
-
-/// Eyeball whose pole, local +Y, is the pupil.
-priv fn eyeball(mut g: bloodshot.Geometry3D) -> bloodshot.MeshId fails { bloodshot.Error } {
-    let path: Vec<bloodshot.Profile3D> = []
-    for i in 0..241 {
-        let a = std.f32.PI * (1.0 - i.to_f32() / 240.0)
-        path.push(bloodshot.profile3d(std.num.max<f32>(std.f32.sin(a), 0.0), std.f32.cos(a)))
-    }
-    let mesh = bloodshot.Mesh3D.lathe(path.view_of(), 96)
-    let paint = Vec.with_capacity<bloodshot.Paint3D>(mesh.positions.len())
-    let white = bloodshot.V3.srgb(250u8, 246u8, 238u8)
-    let rim = bloodshot.V3.srgb(96u8, 44u8, 12u8)
-    let amber = bloodshot.V3.srgb(232u8, 150u8, 34u8)
-    let gold = bloodshot.V3.srgb(255u8, 206u8, 92u8)
-    for p in mesh.positions {
-        let away = std.f32.acos(std.num.clamp<f32>(p.y, -1.0, 1.0))
-        let tint = lerp(gold, amber, soft(0.45, 0.7, away))
-        tint = lerp(tint, rim, soft(0.7, 0.84, away))
-        tint = lerp(tint, white, soft(0.85, 0.88, away))
-        tint = lerp(v(0.004, 0.003, 0.003), tint, soft(0.45, 0.48, away))
-        paint.push(bloodshot.Paint3D { tint, source: p })
-    }
-    g.painted_mesh(move mesh, paint.view_of())?
-}
-
-// ── Hair ───────────────────────────────────────────────────────────────────────
-
-/// One lock from `root`, leaving along `dir` and bending towards `pull`.
-priv struct Lock {
-    root: bloodshot.V3
-    dir: bloodshot.V3
-    pull: bloodshot.V3
-    length: f32
-    width: f32
-    seed: u32
-    count: u32
-    hair: f32
-    clump: f32 = 0.5
-    frizz: f32 = 0.05
-    wave: f32 = 0.0
-}
-
-priv fn comb(mut groom: bloodshot.Groom3D, lock: Lock) fails { bloodshot.Error } {
-    let knots: Vec<bloodshot.HairKnot3D> = []
-    let at = lock.root
-    let steps: u64 = 9
-    for i in 0..steps + 1 {
-        let u = i.to_f32() / steps.to_f32()
-        let bend = lock.wave * std.f32.sin(u * 7.0 + lock.seed.to_f32())
-        let dir = lock.dir.add(lock.pull.mul(u * 1.6)).add(v(bend, 0.4 * bend, 0.6 * bend)).unit()
-        let guess = if dir.y.abs() < 0.9 { v(0.0, 1.0, 0.0) } else { v(0.0, 0.0, 1.0) }
-        let n = guess.cross(dir).unit()
-        let b = dir.cross(n)
-        let w = lock.width * (0.75 + 0.6 * u * (1.0 - u) * 2.0) * (1.0 - 0.8 * u * u * u)
-        knots.push(bloodshot.HairKnot3D { center: at, side_n: n.mul(w), side_b: b.mul(w), v: u * lock.length })
-        at = at.add(dir.mul(lock.length / steps.to_f32()))
-    }
-    let guide = bloodshot.HairGuide3D { seed: lock.seed, count: lock.count, radius: lock.hair, clump: lock.clump, frizz: lock.frizz, taper: 0.5, trim: 0.12 }
-    groom.guide(guide, knots.view_of(), knots.view_of())?
-}
-
-/// Rings of locks around the face. `from` and `to` choose the rings, front to back.
-priv fn mane(mut g: bloodshot.Geometry3D, from: u64, to: u64) -> bloodshot.MeshId fails { bloodshot.Error } {
-    let groom = bloodshot.Groom3D { breakup: 0.25 }
-    for ring in from..to {
-        let j = ring.to_f32()
-        let dz = 0.2 - 0.16 * j
-        let r = 0.95 * std.f32.sqrt(std.num.max<f32>(0.78 * 0.78 - dz * dz, 0.12))
-        for i in 0..44 {
-            let k = j * 47.0 + i.to_f32()
-            let a = std.f32.TAU * (i.to_f32() + 0.5 * (ring % 2).to_f32() + 0.7 * hash(k)) / 44.0
-            // The front rings leave room for the ears.
-            let off_ear = (from_top(a) - 0.76).abs()
-            if ring < 3 && off_ear < 0.26 { continue }
-            let out = v(std.f32.sin(a), std.f32.cos(a), 0.0)
-            let around = v(std.f32.cos(a), -std.f32.sin(a), 0.0)
-            let low = 0.5 - 0.5 * std.f32.cos(a)
-            let swirl = 0.8 * (hash(k + 71.0) - 0.5)
-            comb(mut groom, Lock {
-                root: SKULL.add(out.mul(r)).add(v(0.0, 0.0, dz))
-                dir: out.add(around.mul(swirl)).add(v(0.0, 0.18, 0.42 - 0.2 * j))
-                pull: v(0.0, -0.78, -0.04).add(around.mul(-0.9 * swirl))
-                length: (0.6 + 0.1 * j) * (1.0 + 0.6 * low) * (0.75 + 0.5 * hash(k + 13.0))
-                width: 0.1, seed: (k + 1.0).to_u32(), count: 170, hair: 0.0042, clump: 0.42, frizz: 0.09, wave: 0.16
-            })?
-        }
-    }
-    g.groom(move groom)?
-}
-
-/// Smallest angle from the top of the head, whichever side.
-priv fn from_top(a: f32) -> f32 {
-    let u = a - std.f32.TAU * std.f32.floor(a / std.f32.TAU)
-    std.num.min<f32>(u, std.f32.TAU - u)
-}
-
-/// Short fur over a mesh, combed away from the nose or down the body. Only tufts whose spot is as
-/// cream as `cream` asks are kept, so two calls make a two-tone coat.
-priv fn coat(mut g: bloodshot.Geometry3D, mesh: bloodshot.Mesh3D, head: bool, cream: bool) -> bloodshot.MeshId fails { bloodshot.Error } {
-    let groom = bloodshot.Groom3D {}
-    let nose = v(0.0, 2.48, 1.25)
-    let density: f32 = if head { 6500.0 } else { 3200.0 }
-    let owed: f32 = 0.0
-    let k: f32 = 0.0
-    for f in 0..mesh.indices.len() / 3 {
-        let ia = mesh.indices[3 * f].to_u64()
-        let ib = mesh.indices[3 * f + 1].to_u64()
-        let ic = mesh.indices[3 * f + 2].to_u64()
-        let a = mesh.positions[ia]
-        let ab = mesh.positions[ib].sub(a)
-        let ac = mesh.positions[ic].sub(a)
-        owed += 0.5 * ab.cross(ac).length() * density
-        if owed < 1.0 { continue }
-        owed -= 1.0
-        k += 1.0
-        let p = a.add(ab.mul(0.5 * hash(k))).add(ac.mul(0.5 * hash(k + 0.37)))
-        if (hash(k * 1.3 + 7.7) < cream_at(p, head)) != cream { continue }
-        let n = mesh.normals[ia].unit()
-        let length: f32 = 0.12
-        if head {
-            let side = v(p.x.abs(), p.y, p.z)
-            if p.z < 0.05 || side.sub(v(0.31, 2.66, 0.81)).length() < 0.285 || p.sub(v(0.0, 2.47, 1.17)).length() < 0.16 { continue }
-            if side.sub(v(0.63, 3.18, 0.58)).length() < 0.24 { continue }
-            length = 0.035 + 0.085 * soft(0.3, 0.95, p.sub(nose).length())
-        } else {
-            if p.y > 1.95 || p.y < 0.02 { continue }
-            length = 0.05 + 0.08 * soft(0.1, 0.7, p.y)
-        }
-        let flow = if head { p.sub(nose) } else { v(0.0, -1.0, -0.15) }
-        let along = flow.sub(n.mul(flow.dot(n))).unit()
-        let jitter = v(hash(k + 3.0) - 0.5, hash(k + 5.0) - 0.5, hash(k + 9.0) - 0.5).mul(0.5)
-        let dir = along.add(n.mul(0.42)).add(jitter).unit()
-        let guess = if dir.y.abs() < 0.9 { v(0.0, 1.0, 0.0) } else { v(0.0, 0.0, 1.0) }
-        let across = guess.cross(dir).unit()
-        let deep = dir.cross(across)
-        let root = p.sub(n.mul(0.012))
-        let mid = root.add(dir.mul(0.55 * length))
-        let tip = mid.add(dir.add(along.mul(0.35)).unit().mul(0.45 * length))
-        let knots = [
-            bloodshot.HairKnot3D { center: root, side_n: across.mul(0.03), side_b: deep.mul(0.03), v: 0.0 }
-            bloodshot.HairKnot3D { center: mid, side_n: across.mul(0.028), side_b: deep.mul(0.02), v: 0.55 * length }
-            bloodshot.HairKnot3D { center: tip, side_n: across.mul(0.018), side_b: deep.mul(0.012), v: length }
-        ]
-        let guide = bloodshot.HairGuide3D { seed: k.to_u32(), count: 9u32, radius: 0.0026, clump: 0.12, frizz: 0.06, taper: 0.8, trim: 0.25 }
-        groom.guide(guide, knots, knots)?
-    }
-    g.groom(move groom)?
-}
+// ── Savanna ────────────────────────────────────────────────────────────────────
 
 /// Sunset panorama: warm horizon, streaked clouds and low hills.
 priv fn sunset(mut g: bloodshot.Geometry3D) -> bloodshot.Map3D fails { bloodshot.Error } {
@@ -271,57 +18,38 @@ priv fn sunset(mut g: bloodshot.Geometry3D) -> bloodshot.Map3D fails { bloodshot
             let d = v(std.f32.sin(turn) * std.f32.cos(up), std.f32.sin(up), std.f32.cos(turn) * std.f32.cos(up))
             let near = std.f32.acos(std.num.clamp<f32>(d.dot(sun), -1.0, 1.0))
             let warm = std.f32.exp(-near * 1.1)
-            let light = lerp(v(0.4, 0.22, 0.22), v(1.7, 0.6, 0.17), warm)
-            light = lerp(light, lerp(v(0.2, 0.16, 0.28), v(0.62, 0.27, 0.24), warm), soft(0.02, 0.34, up))
-            light = lerp(light, v(0.07, 0.1, 0.22), soft(0.25, 1.1, up))
+            let light = bloodshot.cast.lerp(v(0.4, 0.22, 0.22), v(1.7, 0.6, 0.17), warm)
+            light = bloodshot.cast.lerp(light, bloodshot.cast.lerp(v(0.2, 0.16, 0.28), v(0.62, 0.27, 0.24), warm), bloodshot.cast.soft(0.02, 0.34, up))
+            light = bloodshot.cast.lerp(light, v(0.07, 0.1, 0.22), bloodshot.cast.soft(0.25, 1.1, up))
             // Clouds stretch along the horizon and catch the sun from below.
-            let puff = 0.5 * noise(d.x * 5.0 + 3.0, up * 34.0, d.z * 5.0) + 0.3 * noise(d.x * 13.0, up * 70.0, d.z * 13.0 + 5.0) + 0.2 * noise(d.x * 31.0, up * 130.0, d.z * 31.0)
-            let cloud = soft(0.5, 0.72, puff) * soft(0.03, 0.12, up) * soft(1.0, 0.4, up)
-            light = lerp(light, lerp(v(0.3, 0.15, 0.19), v(2.9, 0.95, 0.28), warm * warm), 0.75 * cloud)
-            light = light.add(v(2.6, 1.05, 0.26).mul(std.f32.exp(-near * 9.0))).add(v(34.0, 17.0, 5.0).mul(soft(0.036, 0.029, near)))
-            let ridge = 0.012 + 0.05 * noise(turn * 5.0, 1.0, 2.0) + 0.01 * noise(turn * 23.0, 4.0, 2.0)
-            let haze = lerp(v(0.2, 0.11, 0.13), v(1.05, 0.38, 0.14), warm)
-            light = lerp(light, haze, soft(ridge + 0.006, ridge - 0.006, up))
-            light = lerp(light, haze.mul(0.75), soft(0.004, -0.02, up))
+            let puff = 0.5 * bloodshot.cast.noise(d.x * 5.0 + 3.0, up * 34.0, d.z * 5.0) + 0.3 * bloodshot.cast.noise(d.x * 13.0, up * 70.0, d.z * 13.0 + 5.0) + 0.2 * bloodshot.cast.noise(d.x * 31.0, up * 130.0, d.z * 31.0)
+            let cloud = bloodshot.cast.soft(0.5, 0.72, puff) * bloodshot.cast.soft(0.03, 0.12, up) * bloodshot.cast.soft(1.0, 0.4, up)
+            light = bloodshot.cast.lerp(light, bloodshot.cast.lerp(v(0.3, 0.15, 0.19), v(2.9, 0.95, 0.28), warm * warm), 0.75 * cloud)
+            light = light.add(v(2.6, 1.05, 0.26).mul(std.f32.exp(-near * 9.0))).add(v(34.0, 17.0, 5.0).mul(bloodshot.cast.soft(0.036, 0.029, near)))
+            let ridge = 0.012 + 0.05 * bloodshot.cast.noise(turn * 5.0, 1.0, 2.0) + 0.01 * bloodshot.cast.noise(turn * 23.0, 4.0, 2.0)
+            let haze = bloodshot.cast.lerp(v(0.2, 0.11, 0.13), v(1.05, 0.38, 0.14), warm)
+            light = bloodshot.cast.lerp(light, haze, bloodshot.cast.soft(ridge + 0.006, ridge - 0.006, up))
+            light = bloodshot.cast.lerp(light, haze.mul(0.75), bloodshot.cast.soft(0.004, -0.02, up))
             sky.set(x, y, bloodshot.Rgba2D { r: light.x, g: light.y, b: light.z, a: 1.0 })
         }
     }
     sky.upload_env_hdr(mut g)?
 }
 
-/// Smooth value noise from 0 to 1.
-priv fn noise(x: f32, y: f32, z: f32) -> f32 {
-    let ix = std.f32.floor(x)
-    let iy = std.f32.floor(y)
-    let iz = std.f32.floor(z)
-    let fx = soft(0.0, 1.0, x - ix)
-    let fy = soft(0.0, 1.0, y - iy)
-    let fz = soft(0.0, 1.0, z - iz)
-    let sum: f32 = 0.0
-    for c in 0..8 {
-        let cx = (c % 2).to_f32()
-        let cy = ((c / 2) % 2).to_f32()
-        let cz = (c / 4).to_f32()
-        let part = (if c % 2 == 1 { fx } else { 1.0 - fx }) * (if (c / 2) % 2 == 1 { fy } else { 1.0 - fy }) * (if c / 4 == 1 { fz } else { 1.0 - fz })
-        sum += part * hash((ix + cx) * 1.0 + (iy + cy) * 57.0 + (iz + cz) * 113.0)
-    }
-    sum
-}
-
 priv fn grass(mut g: bloodshot.Geometry3D) -> bloodshot.MeshId fails { bloodshot.Error } {
     let groom = bloodshot.Groom3D { breakup: 0.5 }
     for i in 0..3600 {
         let k = i.to_f32()
-        let far = hash(k + 0.3)
+        let far = bloodshot.cast.hash(k + 0.3)
         let z = 4.6 - 20.0 * far * std.f32.sqrt(far)
-        let x = (hash(k * 1.7 + 9.1) - 0.5) * (6.0 + 0.75 * (4.6 - z))
+        let x = (bloodshot.cast.hash(k * 1.7 + 9.1) - 0.5) * (6.0 + 0.75 * (4.6 - z))
         // Keep the lion's paws clear.
         if x.abs() < 1.5 && z > -1.4 && z < 3.4 { continue }
-        let lean = hash(k + 41.0) - 0.3
+        let lean = bloodshot.cast.hash(k + 41.0) - 0.3
         let near: f32 = if z > 0.0 { 0.62 } else { 1.0 }
-        comb(mut groom, Lock {
-            root: v(x, -0.02, z), dir: v(0.4 * lean, 1.0, 0.4 * (hash(k + 5.0) - 0.5)), pull: v(0.7 * lean, -0.3, 0.12)
-            length: near * (0.35 + 0.6 * hash(k + 23.0)), width: 0.11, seed: 9000 + i.to_u32(), count: 13, hair: 0.0075, clump: 0.0, frizz: 0.12
+        bloodshot.cast.comb(mut groom, bloodshot.cast.Lock {
+            root: v(x, -0.02, z), dir: v(0.4 * lean, 1.0, 0.4 * (bloodshot.cast.hash(k + 5.0) - 0.5)), pull: v(0.7 * lean, -0.3, 0.12)
+            length: near * (0.35 + 0.6 * bloodshot.cast.hash(k + 23.0)), width: 0.11, seed: 9000 + i.to_u32(), count: 13, hair: 0.0075, clump: 0.0, frizz: 0.12
         })?
     }
     g.groom(move groom)?
@@ -331,24 +59,24 @@ priv struct Tree { wood: bloodshot.MeshId, leaves: bloodshot.MeshId }
 
 priv fn acacia(mut g: bloodshot.Geometry3D) -> Tree fails { bloodshot.Error } {
     let ops: Vec<bloodshot.SdfOp3D> = [.Capsule { a: v(0.0, -0.1, 0.0), b: v(0.1, 1.5, 0.0), radius: 0.1 }]
-    rod(mut ops, v(0.1, 1.4, 0.0), v(-0.75, 2.5, 0.1), 0.06, 0.1)
-    rod(mut ops, v(0.1, 1.4, 0.0), v(0.85, 2.6, -0.1), 0.06, 0.1)
+    bloodshot.cast.rod(mut ops, v(0.1, 1.4, 0.0), v(-0.75, 2.5, 0.1), 0.06, 0.1)
+    bloodshot.cast.rod(mut ops, v(0.1, 1.4, 0.0), v(0.85, 2.6, -0.1), 0.06, 0.1)
     for i in 0..64 {
         let k = i.to_f32()
         let r = 2.05 * std.f32.sqrt((k + 0.5) / 64.0)
         let a = k * 2.39996
-        let at = v(r * std.f32.cos(a), 2.72 + 0.22 * hash(k) - 0.07 * r * r, 0.75 * r * std.f32.sin(a))
-        ball(mut ops, at, 0.13 + 0.13 * hash(k + 7.0), 0.04)
+        let at = v(r * std.f32.cos(a), 2.72 + 0.22 * bloodshot.cast.hash(k) - 0.07 * r * r, 0.75 * r * std.f32.sin(a))
+        bloodshot.cast.ball(mut ops, at, 0.13 + 0.13 * bloodshot.cast.hash(k + 7.0), 0.04)
     }
     let mesh = bloodshot.sdf_mesh(ops.view_of(), bloodshot.SdfGrid3D { min: v(-2.5, -0.3, -2.0), max: v(2.5, 3.4, 2.0), nx: 150, ny: 96, nz: 100 })?
     let groom = bloodshot.Groom3D { breakup: 0.6 }
     for i in 0..mesh.positions.len() {
         let p = mesh.positions[i]
         let k = i.to_f32()
-        if p.y < 2.35 || hash(k) > 0.09 { continue }
-        let stray = v(hash(k + 1.0) - 0.5, hash(k + 2.0) - 0.4, hash(k + 3.0) - 0.5)
-        comb(mut groom, Lock {
-            root: p, dir: mesh.normals[i].unit().add(stray.mul(1.6)), pull: v(0.0, 0.1, 0.0), length: 0.12 + 0.16 * hash(k + 4.0)
+        if p.y < 2.35 || bloodshot.cast.hash(k) > 0.09 { continue }
+        let stray = v(bloodshot.cast.hash(k + 1.0) - 0.5, bloodshot.cast.hash(k + 2.0) - 0.4, bloodshot.cast.hash(k + 3.0) - 0.5)
+        bloodshot.cast.comb(mut groom, bloodshot.cast.Lock {
+            root: p, dir: mesh.normals[i].unit().add(stray.mul(1.6)), pull: v(0.0, 0.1, 0.0), length: 0.12 + 0.16 * bloodshot.cast.hash(k + 4.0)
             width: 0.075, seed: i.to_u32(), count: 7, hair: 0.012, clump: 0.0, frizz: 0.1
         })?
     }
@@ -357,51 +85,27 @@ priv fn acacia(mut g: bloodshot.Geometry3D) -> Tree fails { bloodshot.Error } {
 
 // ── Acting ─────────────────────────────────────────────────────────────────────
 
-priv const EYE: bloodshot.V3 = bloodshot.V3 { x: 0.31, y: 2.66, z: 0.81 }
-
-/// What the lion does at `t` seconds: he breathes, follows a firefly, then perks up at the viewer.
-@derive(Copy)
-priv struct Pose {
-    yaw: f32, nod: f32, tilt: f32
-    look_x: f32, look_y: f32
-    /// 0 with the eyes open, 1 with them shut.
-    lids: f32
-    /// Height gained by stretching. Negative when he crouches.
-    stretch: f32
-}
-
+/// Slower than a boy's blink: he is a big animal.
 priv fn blink(t: f32, at: f32) -> f32 {
-    soft(at, at + 0.07, t) * (1.0 - soft(at + 0.1, at + 0.24, t))
+    bloodshot.cast.soft(at, at + 0.07, t) * (1.0 - bloodshot.cast.soft(at + 0.1, at + 0.24, t))
 }
 
-priv fn pose_at(t: f32) -> Pose {
+/// What he does at `t` seconds: he breathes, follows a firefly, then perks up at the viewer.
+priv fn pose_at(t: f32) -> bloodshot.cast.LionPose {
     // The eyes arrive before the head, both when he looks away and when he comes back.
-    let glance = soft(0.75, 0.88, t) * (1.0 - soft(2.35, 2.47, t))
-    let turned = soft(0.85, 1.35, t) * (1.0 - soft(2.42, 2.85, t))
-    let glad = soft(2.7, 3.05, t)
+    let glance = bloodshot.cast.soft(0.75, 0.88, t) * (1.0 - bloodshot.cast.soft(2.35, 2.47, t))
+    let turned = bloodshot.cast.soft(0.85, 1.35, t) * (1.0 - bloodshot.cast.soft(2.42, 2.85, t))
+    let glad = bloodshot.cast.soft(2.7, 3.05, t)
     let u = std.num.max<f32>(t - 2.6, 0.0)
     let hop = -0.07 * std.f32.sin(u * 12.0) * std.f32.exp(-3.2 * u)
-    Pose {
-        yaw: 0.06 + 0.04 * std.f32.sin(t * 1.1) + 0.36 * turned
-        nod: 0.03 - 0.12 * turned - 0.05 * glad
-        tilt: -0.05 + 0.03 * turned + 0.17 * glad
+    bloodshot.cast.LionPose {
+        head_yaw: 0.06 + 0.04 * std.f32.sin(t * 1.1) + 0.36 * turned
+        head_nod: 0.03 - 0.12 * turned - 0.05 * glad
+        head_tilt: 0.05 - 0.03 * turned - 0.17 * glad
         look_x: 0.34 * glance, look_y: 0.14 * glance
         lids: std.num.max<f32>(blink(t, 0.7), blink(t, 2.38))
-        stretch: 0.011 * std.f32.sin(t * 2.6) + hop
+        stretch: 0.011 * std.f32.sin(t * 2.6) + hop, tail: 0.3 * std.f32.sin(t * 3.4)
     }
-}
-
-/// The body stands on y = 0 and keeps its volume when it stretches.
-priv fn body_at(t: f32) -> bloodshot.Transform3D {
-    let q = pose_at(t).stretch
-    bloodshot.Transform3D {}.scaled(1.0 - 0.5 * q, 1.0 + q, 1.0 - 0.5 * q)
-}
-
-/// The head turns around the neck, which rides on the body.
-priv fn head_at(t: f32) -> bloodshot.Transform3D {
-    let pose = pose_at(t)
-    let turn = bloodshot.Transform3D {}.yaw(pose.yaw).pitch(pose.nod).rotated_about(v(0.0, 0.0, 1.0), pose.tilt)
-    bloodshot.Transform3D { origin: body_at(t).point(NECK).sub(turn.vector(NECK)), ..turn }
 }
 
 /// A breeze: leans whatever grows from y = 0 without moving its roots.
@@ -411,8 +115,8 @@ priv fn breeze(at: bloodshot.Transform3D, t: f32, amount: f32) -> bloodshot.Tran
 }
 
 priv fn firefly(t: f32) -> bloodshot.V3 {
-    let near = soft(0.1, 1.5, t)
-    let away = soft(2.1, 3.6, t)
+    let near = bloodshot.cast.soft(0.1, 1.5, t)
+    let away = bloodshot.cast.soft(2.1, 3.6, t)
     v(3.3 - 1.55 * near + 1.5 * away, 3.0 + 0.22 * near + 0.7 * away + 0.09 * std.f32.sin(t * 6.0), 2.4 + 0.12 * std.f32.cos(t * 4.0))
 }
 
@@ -420,24 +124,8 @@ priv fn firefly(t: f32) -> bloodshot.V3 {
 
 @derive(Copy)
 priv struct Set {
-    body: bloodshot.MeshId, head: bloodshot.MeshId, eye: bloodshot.MeshId, lid: bloodshot.MeshId
-    nose: bloodshot.MeshId, line: bloodshot.MeshId, lash: bloodshot.MeshId
-    mane_front: bloodshot.MeshId, mane_back: bloodshot.MeshId, tuft: bloodshot.MeshId
-    head_gold: bloodshot.MeshId, head_cream: bloodshot.MeshId, body_gold: bloodshot.MeshId, body_cream: bloodshot.MeshId
-    sky: bloodshot.Map3D
+    lion: bloodshot.cast.Lion, sky: bloodshot.Map3D
     grass: bloodshot.MeshId, wood: bloodshot.MeshId, leaves: bloodshot.MeshId, ground: bloodshot.MeshId, card: bloodshot.MeshId
-}
-
-/// Orientation whose local +Y looks along `d`.
-priv fn looking(d: bloodshot.V3, at: bloodshot.V3, size: f32) -> bloodshot.Transform3D {
-    let y = d.unit()
-    let x = y.cross(v(0.0, 1.0, 0.0)).unit()
-    bloodshot.Transform3D { x: x.mul(size), y: y.mul(size), z: x.cross(y).mul(size), origin: at }
-}
-
-/// Colored strands. `glow` is the share of light that crosses them.
-priv fn pigment(albedo: bloodshot.V3, glow: f32) -> bloodshot.Material3D {
-    bloodshot.Material3D { albedo, roughness: 0.48, specular_weight: 0.6, diffuse_transmission: glow }
 }
 
 priv fn expose(set: Set, mut s: bloodshot.Scene3D, t: f32, shutter: f32) {
@@ -453,49 +141,13 @@ priv fn expose(set: Set, mut s: bloodshot.Scene3D, t: f32, shutter: f32) {
         air: bloodshot.Air3D { sigma_s: 0.0009, g: 0.66, distance: 34.0, steps: 24u32, variation: 0.5, frequency: 0.35, time_s: t }
     })
     let still = bloodshot.Transform3D {}
-    let plush = bloodshot.Material3D {
-        albedo: v(1.0, 1.0, 1.0), roughness: 0.72, diffuse_roughness: 0.4
-        fuzz_weight: 0.45, fuzz_roughness: 0.45, fuzz_color: v(1.0, 0.86, 0.62)
-    }
-    let pose = pose_at(t)
-    let torso = body_at(t)
-    let head = head_at(t)
-    s.instance(set.body, torso, plush)
-    s.instance(set.head, head, plush)
-    let wet = bloodshot.Material3D { albedo: v(1.0, 1.0, 1.0), roughness: 0.3, clearcoat: 1.0, coat_roughness: 0.075 }
-    for side in [-1.0f32, 1.0f32] {
-        let socket = v(side * EYE.x, EYE.y, EYE.z)
-        let gaze = v(0.09 - side * 0.05 + pose.look_x, -0.02 + pose.look_y, 1.0)
-        s.instance(set.eye, head.compose(looking(gaze, socket, 0.25)), wet)
-        // Open, the lid faces up and back into the skull; it rolls forward to shut.
-        let roll = -2.41 + 1.75 * pose.lids
-        let lid = bloodshot.Transform3D.at(socket).rotated_about(v(1.0, 0.0, 0.0), roll)
-        s.instance(set.lid, head.compose(lid), bloodshot.Material3D { albedo: bloodshot.V3.srgb(186u8, 104u8, 42u8), roughness: 0.8, fuzz_weight: 0.3 })
-        s.instance(set.lash, head.compose(lid), bloodshot.Material3D { albedo: bloodshot.V3.srgb(58u8, 24u8, 18u8), roughness: 0.7 })
-    }
-    s.instance(set.nose, head, bloodshot.Material3D { albedo: bloodshot.V3.srgb(96u8, 38u8, 38u8), roughness: 0.42, clearcoat: 0.6, coat_roughness: 0.25 })
-    s.instance(set.line, head, bloodshot.Material3D { albedo: bloodshot.V3.srgb(84u8, 34u8, 28u8), roughness: 0.6 })
+    let lag = bloodshot.cast.MANE_LAG_S
+    set.lion.show(mut s, pose_at(t), [pose_at(t - lag[0]), pose_at(t - lag[1])])
 
-    // The fiber model sends orange light through the hair instead of back to the camera, so it only
-    // suits the backlit locks. Everything lit from the front is pigment.
-    let gold = pigment(bloodshot.V3.srgb(226u8, 142u8, 58u8), 0.1)
-    let cream = pigment(bloodshot.V3.srgb(250u8, 222u8, 176u8), 0.1)
-    s.instance(set.body_gold, torso, gold)
-    s.instance(set.body_cream, torso, cream)
-    s.instance(set.head_gold, head, gold)
-    s.instance(set.head_cream, head, cream)
-    // The mane trails behind the head, the back rings more than the front ones.
-    s.instance(set.mane_front, head_at(t - 0.05), pigment(bloodshot.V3.srgb(170u8, 76u8, 26u8), 0.25))
-    let dark = bloodshot.Material3D { fiber: true, albedo: bloodshot.V3.srgb(112u8, 48u8, 22u8), roughness: 0.32 }
-    s.instance(set.mane_back, head_at(t - 0.11), dark)
-    let root = v(1.6, 1.02, -0.62)
-    let flick = still.rotated_about(v(0.0, 0.0, 1.0), 0.3 * std.f32.sin(t * 3.4))
-    s.instance(set.tuft, torso.compose(bloodshot.Transform3D { origin: root.sub(flick.vector(root)), ..flick }), dark)
-
-    s.instance(set.grass, breeze(still, t, 0.07), pigment(bloodshot.V3.srgb(178u8, 118u8, 44u8), 0.45))
+    s.instance(set.grass, breeze(still, t, 0.07), bloodshot.cast.pigment(bloodshot.V3.srgb(178u8, 118u8, 44u8), 0.45))
     s.instance(set.ground, bloodshot.Transform3D.at(v(0.0, -0.1, 0.0)), bloodshot.Material3D { albedo: bloodshot.V3.srgb(150u8, 98u8, 46u8), roughness: 0.95 })
     let bark = bloodshot.Material3D { albedo: bloodshot.V3.srgb(74u8, 62u8, 34u8), roughness: 0.9 }
-    let leaf = pigment(bloodshot.V3.srgb(98u8, 108u8, 40u8), 0.45)
+    let leaf = bloodshot.cast.pigment(bloodshot.V3.srgb(98u8, 108u8, 40u8), 0.45)
     let trees = [
         bloodshot.Transform3D.at(v(-6.4, 0.0, -15.0)).scaled(1.5, 1.5, 1.5)
         bloodshot.Transform3D.at(v(6.8, 0.0, -24.0)).yaw(1.2).scaled(1.6, 1.5, 1.6)
@@ -510,9 +162,9 @@ priv fn expose(set: Set, mut s: bloodshot.Scene3D, t: f32, shutter: f32) {
     let dust = bloodshot.SphereCloud3D {}
     for i in 0..110 {
         let k = i.to_f32()
-        let rise = hash(k + 2.0) * 4.0 + t * (0.05 + 0.08 * hash(k + 4.0))
+        let rise = bloodshot.cast.hash(k + 2.0) * 4.0 + t * (0.05 + 0.08 * bloodshot.cast.hash(k + 4.0))
         let sway = 0.12 * std.f32.sin(t * 0.9 + k)
-        dust.push(v(-3.4 + 6.8 * hash(k) + sway, 0.2 + rise - 4.0 * std.f32.floor(rise / 4.0), -4.5 + 8.0 * hash(k + 8.0)), 0.003 + 0.005 * hash(k + 6.0))
+        dust.push(v(-3.4 + 6.8 * bloodshot.cast.hash(k) + sway, 0.2 + rise - 4.0 * std.f32.floor(rise / 4.0), -4.5 + 8.0 * bloodshot.cast.hash(k + 8.0)), 0.003 + 0.005 * bloodshot.cast.hash(k + 6.0))
     }
     s.sphere_cloud(dust, still, bloodshot.Material3D { albedo: v(0.0, 0.0, 0.0), emission: v(7.0, 3.6, 1.2) })
 
@@ -542,65 +194,9 @@ impl bloodshot.Painter for Set {
 
 priv fn film() -> bloodshot.Scene<Set> fails { bloodshot.Error } {
     let g = bloodshot.Geometry3D {}
-    let body = body_ops()
-    let head = head_ops()
-    let body_mesh = bloodshot.sdf_mesh(body.view_of(), bloodshot.SdfGrid3D { min: v(-1.3, -0.15, -1.4), max: v(1.9, 2.5, 1.15), nx: 150, ny: 125, nz: 120 })?
-    let head_mesh = bloodshot.sdf_mesh(head.view_of(), bloodshot.SdfGrid3D { min: v(-1.05, 1.65, -0.65), max: v(1.05, 3.6, 1.4), nx: 150, ny: 140, nz: 146 })?
-
-    let nose: Vec<bloodshot.SdfOp3D> = [.Sphere { center: v(0.0, 2.44, 1.19), radius: 0.085 }]
-    for s in [-1.0f32, 1.0f32] { ball(mut nose, v(s * 0.085, 2.505, 1.17), 0.082, 0.07) }
-    let nose_mesh = bloodshot.sdf_mesh(nose.view_of(), bloodshot.SdfGrid3D { min: v(-0.3, 2.25, 0.9), max: v(0.3, 2.7, 1.4), nx: 60, ny: 45, nz: 50 })?
-
-    // The mouth is drawn on the muzzle: every point is projected to its surface.
-    let mouth: Vec<bloodshot.SdfOp3D> = [.Sphere { center: front(head.view_of(), 0.0, 2.36)?, radius: 0.02 }]
-    for s in [-1.0f32, 1.0f32] {
-        let last = front(head.view_of(), 0.0, 2.36)?
-        for i in 1..15 {
-            let u = i.to_f32() / 14.0
-            let x = if u < 0.35 { 0.0 } else { s * 0.36 * (u - 0.35) / 0.65 }
-            let w = (x.abs() - 0.17) / 0.17
-            let y = if u < 0.35 { 2.36 - 0.4 * u } else { 2.15 + 0.07 * w * w }
-            let next = front(head.view_of(), x, y)?
-            rod(mut mouth, last, next, 0.021, 0.005)
-            last = next
-        }
-    }
-    let line = bloodshot.sdf_mesh(mouth.view_of(), bloodshot.SdfGrid3D { min: v(-0.5, 2.0, 0.7), max: v(0.5, 2.5, 1.4), nx: 160, ny: 80, nz: 112 })?
-
-    // One lid serves both eyes: half a shell around the eyeball, closed towards +z.
-    let half: Vec<bloodshot.SdfOp3D> = [
-        .Sphere { center: v(0.0, 0.0, 0.0), radius: 0.268 }
-        .Plane { point: v(0.0, 0.0, 0.0), normal: v(0.0, 0.0, -1.0) }
-        .SmoothIntersect { k: 0.02 }
-    ]
-    let lid = bloodshot.sdf_mesh(half.view_of(), bloodshot.SdfGrid3D { min: v(-0.3, -0.3, -0.06), max: v(0.3, 0.3, 0.3), nx: 72, ny: 72, nz: 44 })?
-
-    // The lashes follow the lower half of the lid's rim.
-    let rim: Vec<bloodshot.SdfOp3D> = [.Sphere { center: v(-0.262, -0.05, 0.0), radius: 0.008 }]
-    for i in 0..16 {
-        let a = 0.19 + (std.f32.PI - 0.38) * i.to_f32() / 16.0
-        let b = 0.19 + (std.f32.PI - 0.38) * (i + 1).to_f32() / 16.0
-        rod(mut rim, v(-0.268 * std.f32.cos(a), -0.268 * std.f32.sin(a), 0.004), v(-0.268 * std.f32.cos(b), -0.268 * std.f32.sin(b), 0.004), 0.017, 0.004)
-    }
-    let lash = bloodshot.sdf_mesh(rim.view_of(), bloodshot.SdfGrid3D { min: v(-0.31, -0.31, -0.04), max: v(0.31, 0.0, 0.04), nx: 124, ny: 62, nz: 16 })?
-
-    let tuft = bloodshot.Groom3D { breakup: 0.2 }
-    for i in 0..7 {
-        let a = std.f32.TAU * i.to_f32() / 7.0
-        comb(mut tuft, Lock {
-            root: v(1.6 + 0.04 * std.f32.cos(a), 1.02, -0.62 + 0.04 * std.f32.sin(a)), dir: v(0.35 * std.f32.cos(a), 1.0, 0.35 * std.f32.sin(a))
-            pull: v(-0.35 * std.f32.cos(a) - 0.1, 0.2, -0.35 * std.f32.sin(a)), length: 0.52, width: 0.09, seed: 700 + i.to_u32(), count: 220, hair: 0.005
-        })?
-    }
-
     let tree = acacia(mut g)?
     let set = Set {
-        head_gold: coat(mut g, head_mesh, true, false)?, head_cream: coat(mut g, head_mesh, true, true)?
-        body_gold: coat(mut g, body_mesh, false, false)?, body_cream: coat(mut g, body_mesh, false, true)?
-        sky: sunset(mut g)?
-        body: painted(mut g, body_mesh, false)?, head: painted(mut g, head_mesh, true)?
-        eye: eyeball(mut g)?, lid: g.add(move lid), lash: g.add(move lash), nose: g.add(move nose_mesh), line: g.add(move line)
-        mane_front: mane(mut g, 0, 2)?, mane_back: mane(mut g, 2, 6)?, tuft: g.groom(move tuft)?
+        lion: bloodshot.cast.Lion.build(mut g)?, sky: sunset(mut g)?
         grass: grass(mut g)?, wood: tree.wood, leaves: tree.leaves
         ground: g.add(bloodshot.Mesh3D.slab(v(160.0, 0.2, 160.0), 0.0)), card: g.add(bloodshot.Mesh3D.panel())
     }

@@ -1,0 +1,334 @@
+/// The lion in 3D, sitting. `Lion.build` models him once; a `LionPose` is plain data and `Lion.show`
+/// draws it. One scene unit is 40 cm.
+namespace bloodshot.cast
+
+priv const LION_NECK: bloodshot.V3 = bloodshot.V3 { x: 0.0, y: 2.0, z: 0.1 }
+priv const LION_SKULL: bloodshot.V3 = bloodshot.V3 { x: 0.0, y: 2.55, z: 0.25 }
+priv const LION_EYE: bloodshot.V3 = bloodshot.V3 { x: 0.31, y: 2.66, z: 0.81 }
+priv const LION_EYE_R: f32 = 0.25
+/// Where the tail ends and its tuft begins.
+priv const TAIL_END: bloodshot.V3 = bloodshot.V3 { x: 1.6, y: 1.02, z: -0.62 }
+
+/// How many seconds the front and the back of the mane trail behind the head.
+pub const MANE_LAG_S: [f32; 2] = [0.05, 0.11]
+
+@derive(Copy)
+pub struct LionPose {
+    /// Where he sits, and which way he faces, in radians from +z towards +x.
+    pub at: bloodshot.V3 = bloodshot.V3 { x: 0.0, y: 0.0, z: 0.0 }
+    pub turn: f32 = 0.0
+    pub head_yaw: f32 = 0.0
+    pub head_nod: f32 = 0.0
+    pub head_tilt: f32 = 0.0
+    /// Gaze from the middle of the eyes. x is his left, y is up.
+    pub look_x: f32 = 0.0
+    pub look_y: f32 = 0.0
+    /// 0 with the eyes open, 1 with them shut.
+    pub lids: f32 = 0.0
+    /// Height gained by stretching. Below 0 he crouches.
+    pub stretch: f32 = 0.0
+    /// How far the tuft of the tail swings, in radians.
+    pub tail: f32 = 0.0
+}
+
+/// The meshes of the lion. Build them once per film.
+@derive(Copy)
+pub struct Lion {
+    body: bloodshot.MeshId, head: bloodshot.MeshId, nose: bloodshot.MeshId, mouth: bloodshot.MeshId
+    eye: bloodshot.MeshId, lid: bloodshot.MeshId, lash: bloodshot.MeshId
+    head_gold: bloodshot.MeshId, head_cream: bloodshot.MeshId, body_gold: bloodshot.MeshId, body_cream: bloodshot.MeshId
+    mane_front: bloodshot.MeshId, mane_back: bloodshot.MeshId, tuft: bloodshot.MeshId
+}
+
+pub fn Lion.build(mut g: bloodshot.Geometry3D) -> Lion fails { bloodshot.Error } {
+    let body = lion_body()
+    let head = lion_head()
+    let body_mesh = bloodshot.sdf_mesh(body.view_of(), bloodshot.SdfGrid3D { min: v(-1.3, -0.15, -1.4), max: v(1.9, 2.5, 1.15), nx: 150, ny: 125, nz: 120 })?
+    let head_mesh = bloodshot.sdf_mesh(head.view_of(), bloodshot.SdfGrid3D { min: v(-1.05, 1.65, -0.65), max: v(1.05, 3.6, 1.4), nx: 150, ny: 140, nz: 146 })?
+    let iris = Iris {
+        inner: bloodshot.V3.srgb(255u8, 206u8, 92u8), outer: bloodshot.V3.srgb(232u8, 150u8, 34u8), rim: bloodshot.V3.srgb(96u8, 44u8, 12u8)
+        pupil_rad: 0.47, iris_rad: 0.86
+    }
+    Lion {
+        head_gold: coat(mut g, head_mesh, true, false)?, head_cream: coat(mut g, head_mesh, true, true)?
+        body_gold: coat(mut g, body_mesh, false, false)?, body_cream: coat(mut g, body_mesh, false, true)?
+        body: lion_skin(mut g, body_mesh, false)?, head: lion_skin(mut g, head_mesh, true)?
+        eye: eyeball(mut g, iris)?, lid: eyelid(mut g)?, lash: lion_lash(mut g)?
+        nose: lion_nose(mut g)?, mouth: lion_mouth(mut g, head.view_of())?
+        mane_front: mane(mut g, 0, 2)?, mane_back: mane(mut g, 2, 6)?, tuft: tail_tuft(mut g)?
+    }
+}
+
+// ── Lion: solids ───────────────────────────────────────────────────────────────
+
+priv fn lion_body() -> Vec<bloodshot.SdfOp3D> {
+    let ops: Vec<bloodshot.SdfOp3D> = [.Sphere { center: v(0.0, 0.78, -0.42), radius: 0.78 }]
+    ball(mut ops, v(0.0, 1.42, -0.02), 0.62, 0.35)
+    ball(mut ops, v(0.0, 1.9, 0.05), 0.46, 0.3)
+    for s in [-1.0f32, 1.0f32] {
+        ball(mut ops, v(s * 0.66, 0.48, -0.18), 0.47, 0.16)
+        rod(mut ops, v(s * 0.34, 1.25, 0.34), v(s * 0.36, 0.24, 0.52), 0.2, 0.12)
+        rod(mut ops, v(s * 0.36, 0.13, 0.56), v(s * 0.37, 0.12, 0.72), 0.2, 0.08)
+        rod(mut ops, v(s * 0.82, 0.12, 0.1), v(s * 0.9, 0.11, 0.5), 0.17, 0.1)
+        // Toes.
+        for t in [-1.0f32, 0.0f32, 1.0f32] {
+            ball(mut ops, v(s * 0.37 + t * 0.115, 0.1, 0.87 - 0.03 * t.abs()), 0.088, 0.035)
+            ball(mut ops, v(s * 0.91 + t * 0.095, 0.09, 0.63 - 0.03 * t.abs()), 0.075, 0.035)
+        }
+    }
+    let tail = [v(0.35, 0.3, -1.0), v(0.95, 0.16, -0.98), v(1.42, 0.3, -0.8), v(1.62, 0.68, -0.66), v(1.6, 1.08, -0.62)]
+    for i in 0..4 { rod(mut ops, tail[i], tail[i + 1], 0.085, 0.08) }
+    ops
+}
+
+priv fn lion_head() -> Vec<bloodshot.SdfOp3D> {
+    let ops: Vec<bloodshot.SdfOp3D> = [.Sphere { center: LION_SKULL, radius: 0.78 }]
+    for s in [-1.0f32, 1.0f32] {
+        ball(mut ops, v(s * 0.33, 2.32, 0.52), 0.43, 0.2)
+        // Brow.
+        ball(mut ops, v(s * 0.3, 2.93, 0.72), 0.2, 0.2)
+    }
+    rod(mut ops, v(0.0, 2.72, 0.86), v(0.0, 2.46, 1.06), 0.17, 0.16)
+    ball(mut ops, v(0.0, 2.12, 0.86), 0.2, 0.1)
+    for s in [-1.0f32, 1.0f32] { ball(mut ops, v(s * 0.165, 2.27, 1.02), 0.235, 0.05) }
+    for s in [-1.0f32, 1.0f32] {
+        ops.push(.Sphere { center: v(s * 0.6, 3.16, 0.4), radius: 0.29 })
+        ops.push(.Sphere { center: v(s * 0.63, 3.19, 0.64), radius: 0.22 })
+        ops.push(.SmoothSubtract { k: 0.07 })
+        ops.push(.SmoothUnion { k: 0.08 })
+    }
+    ops
+}
+
+/// How cream the coat is at `p`, from 0 to 1.
+priv fn cream_at(p: bloodshot.V3, head: bool) -> f32 {
+    if head {
+        let side = v(p.x.abs(), p.y, p.z)
+        let muzzle = 1.0 - soft(0.36, 0.5, side.sub(v(0.13, 2.2, 1.02)).length())
+        let eye = 0.8 * (1.0 - soft(0.29, 0.4, side.sub(v(0.31, 2.62, 0.93)).length()))
+        return std.num.max<f32>(muzzle, eye)
+    }
+    let belly = v(p.x * 1.5, (p.y - 1.25) * 0.75, p.z - 0.62)
+    std.num.max<f32>(1.0 - soft(0.34, 0.6, belly.length()), 0.55 * soft(0.3, 0.05, p.y) * soft(0.3, 0.6, p.z))
+}
+
+priv fn lion_skin(mut g: bloodshot.Geometry3D, mesh: bloodshot.Mesh3D, head: bool) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let fur = bloodshot.V3.srgb(196u8, 116u8, 46u8)
+    let cream = bloodshot.V3.srgb(226u8, 190u8, 142u8)
+    let ear = bloodshot.V3.srgb(226u8, 138u8, 110u8)
+    let paint = Vec.with_capacity<bloodshot.Paint3D>(mesh.positions.len())
+    for p in mesh.positions {
+        let tint = lerp(fur, cream, cream_at(p, head))
+        if head {
+            let side = v(p.x.abs(), p.y, p.z)
+            tint = lerp(tint, ear, 1.0 - soft(0.2, 0.27, side.sub(v(0.63, 3.18, 0.58)).length()))
+        }
+        paint.push(bloodshot.Paint3D { tint, source: p })
+    }
+    g.painted_mesh(mesh.clone(), paint.view_of())?
+}
+
+priv fn lion_nose(mut g: bloodshot.Geometry3D) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let ops: Vec<bloodshot.SdfOp3D> = [.Sphere { center: v(0.0, 2.44, 1.19), radius: 0.085 }]
+    for s in [-1.0f32, 1.0f32] { ball(mut ops, v(s * 0.085, 2.505, 1.17), 0.082, 0.07) }
+    g.add(bloodshot.sdf_mesh(ops.view_of(), bloodshot.SdfGrid3D { min: v(-0.3, 2.25, 0.9), max: v(0.3, 2.7, 1.4), nx: 60, ny: 45, nz: 50 })?)
+}
+
+/// The mouth is drawn on the muzzle: every point is projected to its surface.
+priv fn lion_mouth(mut g: bloodshot.Geometry3D, head: [bloodshot.SdfOp3D]) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let middle = front(head, 0.0, 2.36)?
+    let ops: Vec<bloodshot.SdfOp3D> = [.Sphere { center: middle, radius: 0.02 }]
+    for s in [-1.0f32, 1.0f32] {
+        let last = middle
+        for i in 1..15 {
+            let u = i.to_f32() / 14.0
+            let x = if u < 0.35 { 0.0 } else { s * 0.36 * (u - 0.35) / 0.65 }
+            let w = (x.abs() - 0.17) / 0.17
+            let y = if u < 0.35 { 2.36 - 0.4 * u } else { 2.15 + 0.07 * w * w }
+            let next = front(head, x, y)?
+            rod(mut ops, last, next, 0.021, 0.005)
+            last = next
+        }
+    }
+    g.add(bloodshot.sdf_mesh(ops.view_of(), bloodshot.SdfGrid3D { min: v(-0.5, 2.0, 0.7), max: v(0.5, 2.5, 1.4), nx: 160, ny: 80, nz: 112 })?)
+}
+
+/// A thick line along the lower half of the lid's edge, which outlines his eyes from far away.
+priv fn lion_lash(mut g: bloodshot.Geometry3D) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let ops: Vec<bloodshot.SdfOp3D> = [.Sphere { center: v(-0.262, -0.05, 0.0), radius: 0.008 }]
+    for i in 0..16 {
+        let a = 0.19 + (std.f32.PI - 0.38) * i.to_f32() / 16.0
+        let b = 0.19 + (std.f32.PI - 0.38) * (i + 1).to_f32() / 16.0
+        rod(mut ops, v(-0.268 * std.f32.cos(a), -0.268 * std.f32.sin(a), 0.004), v(-0.268 * std.f32.cos(b), -0.268 * std.f32.sin(b), 0.004), 0.017, 0.004)
+    }
+    g.add(bloodshot.sdf_mesh(ops.view_of(), bloodshot.SdfGrid3D { min: v(-0.31, -0.31, -0.04), max: v(0.31, 0.0, 0.04), nx: 124, ny: 62, nz: 16 })?)
+}
+
+// ── Lion: hair ─────────────────────────────────────────────────────────────────
+
+/// Rings of locks around the face. `from` and `to` choose the rings, front to back.
+priv fn mane(mut g: bloodshot.Geometry3D, from: u64, to: u64) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let groom = bloodshot.Groom3D { breakup: 0.25 }
+    for ring in from..to {
+        let j = ring.to_f32()
+        let dz = 0.2 - 0.16 * j
+        let r = 0.95 * std.f32.sqrt(std.num.max<f32>(0.78 * 0.78 - dz * dz, 0.12))
+        for i in 0..44 {
+            let k = j * 47.0 + i.to_f32()
+            let a = std.f32.TAU * (i.to_f32() + 0.5 * (ring % 2).to_f32() + 0.7 * hash(k)) / 44.0
+            // The front rings leave room for the ears.
+            let off_ear = (from_top(a) - 0.76).abs()
+            if ring < 3 && off_ear < 0.26 { continue }
+            let out = v(std.f32.sin(a), std.f32.cos(a), 0.0)
+            let around = v(std.f32.cos(a), -std.f32.sin(a), 0.0)
+            let low = 0.5 - 0.5 * std.f32.cos(a)
+            let swirl = 0.8 * (hash(k + 71.0) - 0.5)
+            comb(mut groom, Lock {
+                root: LION_SKULL.add(out.mul(r)).add(v(0.0, 0.0, dz))
+                dir: out.add(around.mul(swirl)).add(v(0.0, 0.18, 0.42 - 0.2 * j))
+                pull: v(0.0, -0.78, -0.04).add(around.mul(-0.9 * swirl))
+                length: (0.6 + 0.1 * j) * (1.0 + 0.6 * low) * (0.75 + 0.5 * hash(k + 13.0))
+                width: 0.1, seed: (k + 1.0).to_u32(), count: 170, hair: 0.0042, clump: 0.42, frizz: 0.09, wave: 0.16
+            })?
+        }
+    }
+    g.groom(move groom)?
+}
+
+/// Smallest angle from the top of the head, whichever side.
+priv fn from_top(a: f32) -> f32 {
+    let u = a - std.f32.TAU * std.f32.floor(a / std.f32.TAU)
+    std.num.min<f32>(u, std.f32.TAU - u)
+}
+
+priv fn tail_tuft(mut g: bloodshot.Geometry3D) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let groom = bloodshot.Groom3D { breakup: 0.2 }
+    for i in 0..7 {
+        let a = std.f32.TAU * i.to_f32() / 7.0
+        comb(mut groom, Lock {
+            root: TAIL_END.add(v(0.04 * std.f32.cos(a), 0.0, 0.04 * std.f32.sin(a))), dir: v(0.35 * std.f32.cos(a), 1.0, 0.35 * std.f32.sin(a))
+            pull: v(-0.35 * std.f32.cos(a) - 0.1, 0.2, -0.35 * std.f32.sin(a)), length: 0.52, width: 0.09, seed: 700 + i.to_u32(), count: 220, hair: 0.005
+        })?
+    }
+    g.groom(move groom)?
+}
+
+/// Short fur over a mesh, combed away from the nose or down the body. Only tufts whose spot is as
+/// cream as `cream` asks are kept, so two calls make a two-tone coat.
+priv fn coat(mut g: bloodshot.Geometry3D, mesh: bloodshot.Mesh3D, head: bool, cream: bool) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let groom = bloodshot.Groom3D {}
+    let nose = v(0.0, 2.48, 1.25)
+    let density: f32 = if head { 6500.0 } else { 3200.0 }
+    let owed: f32 = 0.0
+    let k: f32 = 0.0
+    for f in 0..mesh.indices.len() / 3 {
+        let ia = mesh.indices[3 * f].to_u64()
+        let ib = mesh.indices[3 * f + 1].to_u64()
+        let ic = mesh.indices[3 * f + 2].to_u64()
+        let a = mesh.positions[ia]
+        let ab = mesh.positions[ib].sub(a)
+        let ac = mesh.positions[ic].sub(a)
+        owed += 0.5 * ab.cross(ac).length() * density
+        if owed < 1.0 { continue }
+        owed -= 1.0
+        k += 1.0
+        let p = a.add(ab.mul(0.5 * hash(k))).add(ac.mul(0.5 * hash(k + 0.37)))
+        if (hash(k * 1.3 + 7.7) < cream_at(p, head)) != cream { continue }
+        let n = mesh.normals[ia].unit()
+        let length: f32 = 0.12
+        if head {
+            let side = v(p.x.abs(), p.y, p.z)
+            if p.z < 0.05 || side.sub(v(0.31, 2.66, 0.81)).length() < 0.285 || p.sub(v(0.0, 2.47, 1.17)).length() < 0.16 { continue }
+            if side.sub(v(0.63, 3.18, 0.58)).length() < 0.24 { continue }
+            length = 0.035 + 0.085 * soft(0.3, 0.95, p.sub(nose).length())
+        } else {
+            if p.y > 1.95 || p.y < 0.02 { continue }
+            length = 0.05 + 0.08 * soft(0.1, 0.7, p.y)
+        }
+        let flow = if head { p.sub(nose) } else { v(0.0, -1.0, -0.15) }
+        let along = flow.sub(n.mul(flow.dot(n))).unit()
+        let jitter = v(hash(k + 3.0) - 0.5, hash(k + 5.0) - 0.5, hash(k + 9.0) - 0.5).mul(0.5)
+        let dir = along.add(n.mul(0.42)).add(jitter).unit()
+        let guess = if dir.y.abs() < 0.9 { v(0.0, 1.0, 0.0) } else { v(0.0, 0.0, 1.0) }
+        let across = guess.cross(dir).unit()
+        let deep = dir.cross(across)
+        let root = p.sub(n.mul(0.012))
+        let mid = root.add(dir.mul(0.55 * length))
+        let tip = mid.add(dir.add(along.mul(0.35)).unit().mul(0.45 * length))
+        let knots = [
+            bloodshot.HairKnot3D { center: root, side_n: across.mul(0.03), side_b: deep.mul(0.03), v: 0.0 }
+            bloodshot.HairKnot3D { center: mid, side_n: across.mul(0.028), side_b: deep.mul(0.02), v: 0.55 * length }
+            bloodshot.HairKnot3D { center: tip, side_n: across.mul(0.018), side_b: deep.mul(0.012), v: length }
+        ]
+        let guide = bloodshot.HairGuide3D { seed: k.to_u32(), count: 9u32, radius: 0.0026, clump: 0.12, frizz: 0.06, taper: 0.8, trim: 0.25 }
+        groom.guide(guide, knots, knots)?
+    }
+    g.groom(move groom)?
+}
+
+// ── Lion: picture ──────────────────────────────────────────────────────────────
+
+priv fn lion_seat(pose: LionPose) -> bloodshot.Transform3D { bloodshot.Transform3D { origin: pose.at, ..bloodshot.Transform3D {}.yaw(pose.turn) } }
+
+/// The body keeps its place on the ground, and its volume when it stretches.
+priv fn lion_stretch(pose: LionPose) -> bloodshot.Transform3D {
+    let q = pose.stretch
+    bloodshot.Transform3D {}.scaled(1.0 - 0.5 * q, 1.0 + q, 1.0 - 0.5 * q)
+}
+
+/// The head turns around the neck, which rides on the body.
+priv fn lion_nod(pose: LionPose) -> bloodshot.Transform3D {
+    let nod = bloodshot.Transform3D {}.yaw(pose.head_yaw).pitch(pose.head_nod).rotated_about(v(0.0, 0.0, 1.0), -pose.head_tilt)
+    lion_seat(pose).compose(hinged(nod, LION_NECK, lion_stretch(pose).point(LION_NECK)))
+}
+
+/// Draws him in `pose`. `trail` holds his poses `MANE_LAG_S` seconds ago, which the mane still follows.
+pub fn Lion.show(who: Lion, mut s: bloodshot.Scene3D, pose: LionPose, trail: [LionPose; 2]) {
+    let white = v(1.0, 1.0, 1.0)
+    let plush = bloodshot.Material3D {
+        albedo: white, roughness: 0.72, diffuse_roughness: 0.4
+        fuzz_weight: 0.45, fuzz_roughness: 0.45, fuzz_color: v(1.0, 0.86, 0.62)
+    }
+    let torso = lion_seat(pose).compose(lion_stretch(pose))
+    let head = lion_nod(pose)
+    s.instance(who.body, torso, plush)
+    s.instance(who.head, head, plush)
+    let wet = bloodshot.Material3D { albedo: white, roughness: 0.3, clearcoat: 1.0, coat_roughness: 0.075 }
+    for side in [-1.0f32, 1.0f32] {
+        let socket = v(side * LION_EYE.x, LION_EYE.y, LION_EYE.z)
+        let gaze = v(0.09 - side * 0.05 + pose.look_x, -0.02 + pose.look_y, 1.0)
+        s.instance(who.eye, head.compose(looking(gaze, socket, LION_EYE_R)), wet)
+        // Open, the lid faces up and back into the skull; it rolls forward to shut.
+        let lid = bloodshot.Transform3D.at(socket).rotated_about(v(1.0, 0.0, 0.0), -2.41 + 1.75 * pose.lids)
+        s.instance(who.lid, head.compose(lid.scaled(LION_EYE_R, LION_EYE_R, LION_EYE_R)), bloodshot.Material3D { albedo: bloodshot.V3.srgb(186u8, 104u8, 42u8), roughness: 0.8, fuzz_weight: 0.3 })
+        s.instance(who.lash, head.compose(lid), bloodshot.Material3D { albedo: bloodshot.V3.srgb(58u8, 24u8, 18u8), roughness: 0.7 })
+    }
+    s.instance(who.nose, head, bloodshot.Material3D { albedo: bloodshot.V3.srgb(96u8, 38u8, 38u8), roughness: 0.42, clearcoat: 0.6, coat_roughness: 0.25 })
+    s.instance(who.mouth, head, bloodshot.Material3D { albedo: bloodshot.V3.srgb(84u8, 34u8, 28u8), roughness: 0.6 })
+
+    // The fiber model sends orange light through the hair instead of back to the camera, so it only
+    // suits the backlit locks. Everything lit from the front is pigment.
+    let gold = pigment(bloodshot.V3.srgb(226u8, 142u8, 58u8), 0.1)
+    let cream = pigment(bloodshot.V3.srgb(250u8, 222u8, 176u8), 0.1)
+    s.instance(who.body_gold, torso, gold)
+    s.instance(who.body_cream, torso, cream)
+    s.instance(who.head_gold, head, gold)
+    s.instance(who.head_cream, head, cream)
+    s.instance(who.mane_front, lion_nod(trail[0]), pigment(bloodshot.V3.srgb(170u8, 76u8, 26u8), 0.25))
+    let dark = bloodshot.Material3D { fiber: true, albedo: bloodshot.V3.srgb(112u8, 48u8, 22u8), roughness: 0.32 }
+    s.instance(who.mane_back, lion_nod(trail[1]), dark)
+    let flick = bloodshot.Transform3D {}.rotated_about(v(0.0, 0.0, 1.0), pose.tail)
+    s.instance(who.tuft, torso.compose(hinged(flick, TAIL_END, TAIL_END)), dark)
+}
+
+test "cast.Lion: the head stays on the neck when he stretches, turns and moves away" {
+    let pose = LionPose { at: v(2.0, 0.0, -1.0), turn: 0.7, head_yaw: 0.5, head_nod: -0.2, head_tilt: 0.15, stretch: -0.07 }
+    let neck = lion_seat(pose).compose(lion_stretch(pose)).point(LION_NECK)
+    assert lion_nod(pose).point(LION_NECK).sub(neck).length() < 0.0001
+}
+
+test "cast.Lion: the head faces the same way as the body when only the body turns" {
+    let pose = LionPose { at: v(2.0, 0.0, -1.0), turn: 0.7 }
+    let ahead = v(0.0, 0.0, 1.0)
+    assert lion_nod(pose).vector(ahead).sub(lion_seat(pose).vector(ahead)).length() < 0.0001
+}

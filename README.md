@@ -70,6 +70,15 @@ fran.show(mut stage.scene3d, bloodshot.cast.FranPose { lids: bloodshot.cast.blin
 
 `films/fran_acts` is the example: he walks in, searches, jumps and says hello.
 
+The lion works the same way. His mane trails behind his head, so he also needs the poses of a moment ago:
+
+```
+let lag = bloodshot.cast.MANE_LAG_S
+lion.show(mut stage.scene3d, pose_at(seconds), [pose_at(seconds - lag[0]), pose_at(seconds - lag[1])])
+```
+
+`films/lion_3d` shows him on the savanna at sunset.
+
 After changing a character, run `./studio test` and look at `./studio beats cast_sheet`, which shows everyone acting.
 
 ## Learn more

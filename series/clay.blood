@@ -189,6 +189,42 @@ pub fn tuft(mut groom: bloodshot.Groom3D, t: Tuft) fails { bloodshot.Error } {
     groom.guide(guide, knots.view_of(), knots.view_of())?
 }
 
+/// A lock that swells and ends in a point, for manes, grass and leaves. It leaves `root` along `dir`
+/// and bends towards `pull`; `wave` curls it on the way.
+@derive(Copy)
+pub struct Lock {
+    pub root: bloodshot.V3
+    pub dir: bloodshot.V3
+    pub pull: bloodshot.V3
+    pub length: f32
+    pub width: f32
+    pub seed: u32
+    pub count: u32
+    pub hair: f32
+    pub clump: f32 = 0.5
+    pub frizz: f32 = 0.05
+    pub wave: f32 = 0.0
+}
+
+pub fn comb(mut groom: bloodshot.Groom3D, lock: Lock) fails { bloodshot.Error } {
+    let knots: Vec<bloodshot.HairKnot3D> = []
+    let at = lock.root
+    let steps: u64 = 9
+    for i in 0..steps + 1 {
+        let u = i.to_f32() / steps.to_f32()
+        let bend = lock.wave * std.f32.sin(u * 7.0 + lock.seed.to_f32())
+        let dir = lock.dir.add(lock.pull.mul(u * 1.6)).add(v(bend, 0.4 * bend, 0.6 * bend)).unit()
+        let guess = if dir.y.abs() < 0.9 { v(0.0, 1.0, 0.0) } else { v(0.0, 0.0, 1.0) }
+        let n = guess.cross(dir).unit()
+        let b = dir.cross(n)
+        let w = lock.width * (0.75 + 0.6 * u * (1.0 - u) * 2.0) * (1.0 - 0.8 * u * u * u)
+        knots.push(bloodshot.HairKnot3D { center: at, side_n: n.mul(w), side_b: b.mul(w), v: u * lock.length })
+        at = at.add(dir.mul(lock.length / steps.to_f32()))
+    }
+    let guide = bloodshot.HairGuide3D { seed: lock.seed, count: lock.count, radius: lock.hair, clump: lock.clump, frizz: lock.frizz, taper: 0.5, trim: 0.12 }
+    groom.guide(guide, knots.view_of(), knots.view_of())?
+}
+
 // ── Materials ──────────────────────────────────────────────────────────────────
 
 /// Colored strands. `glow` is the share of light that crosses them.
