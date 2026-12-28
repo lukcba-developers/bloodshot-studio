@@ -19,9 +19,9 @@ priv const CRANIUM: bloodshot.V3 = bloodshot.V3 { x: 0.0, y: 0.66, z: -0.02 }
 priv const CRANIUM_R: f32 = 0.56
 priv const EYE_AT: bloodshot.V3 = bloodshot.V3 { x: 0.215, y: 0.57, z: 0.35 }
 priv const EYE_R: f32 = 0.2
-priv const HAT_AT: bloodshot.V3 = bloodshot.V3 { x: 0.0, y: 0.9, z: -0.05 }
-/// The hat sits tipped back, so the light reaches his face.
-priv const HAT_TIP: f32 = -0.17
+priv const HAT_AT: bloodshot.V3 = bloodshot.V3 { x: 0.0, y: 0.92, z: -0.08 }
+/// The hat sits tipped back, so the light reaches his face and the forelock shows.
+priv const HAT_TIP: f32 = -0.32
 
 @derive(Copy, Eq)
 pub enum Lips { Smile, Grin, Round }
@@ -49,7 +49,9 @@ pub struct FranPose {
     pub lids: f32 = 0.0
     /// 1 surprised, 0 calm, -1 worried or straining.
     pub brow: f32 = 0.0
-    pub lips: Lips = Lips.Grin
+    /// How far a smile pushes the lower lids up, from 0 to 1.
+    pub squint: f32 = 0.6
+    pub lips: Lips = Lips.Smile
     /// Wrist targets from the ground point, and how far each palm turns around its forearm.
     pub left_hand: bloodshot.V3 = bloodshot.V3 { x: 0.45, y: 0.9, z: 0.12 }
     pub right_hand: bloodshot.V3 = bloodshot.V3 { x: -0.45, y: 0.9, z: 0.12 }
@@ -73,7 +75,7 @@ pub struct Fran {
     smile: bloodshot.MeshId, grin: bloodshot.MeshId, round: bloodshot.MeshId
     teeth: bloodshot.MeshId, tongue: bloodshot.MeshId
     eye: bloodshot.MeshId, lid: bloodshot.MeshId, lash: bloodshot.MeshId, brow: bloodshot.MeshId
-    curls: bloodshot.MeshId, crown: bloodshot.MeshId
+    hair: bloodshot.MeshId, crown: bloodshot.MeshId
     hat: bloodshot.MeshId, band: bloodshot.MeshId
     shirt: bloodshot.MeshId, pocket: bloodshot.MeshId, buttons: bloodshot.MeshId, scarf: bloodshot.MeshId
     belt: bloodshot.MeshId, buckle: bloodshot.MeshId, shorts: bloodshot.MeshId, straps: bloodshot.MeshId
@@ -96,14 +98,14 @@ pub fn Fran.build(mut g: bloodshot.Geometry3D) -> Fran fails { bloodshot.Error }
     let shoe_solid = boot_ops()
     let shoe = shoe_solid.view_of()
     let iris = Iris {
-        inner: bloodshot.V3.srgb(168u8, 104u8, 52u8), outer: bloodshot.V3.srgb(104u8, 56u8, 26u8), rim: bloodshot.V3.srgb(48u8, 24u8, 14u8)
+        inner: bloodshot.V3.srgb(116u8, 70u8, 38u8), outer: bloodshot.V3.srgb(70u8, 40u8, 22u8), rim: bloodshot.V3.srgb(32u8, 18u8, 12u8)
         pupil_rad: 0.33, iris_rad: 0.62
     }
     Fran {
         smile: head(mut g, face, Lips.Smile)?, grin: head(mut g, face, Lips.Grin)?, round: head(mut g, face, Lips.Round)?
         teeth: teeth(mut g, face)?, tongue: tongue(mut g, face)?
         eye: eyeball(mut g, iris)?, lid: eyelid(mut g)?, lash: lashes(mut g)?, brow: brow(mut g, face)?
-        curls: hair(mut g, false)?, crown: hair(mut g, true)?
+        hair: hair(mut g, false)?, crown: hair(mut g, true)?
         hat: hat(mut g)?, band: band(mut g)
         shirt: shirt(mut g, trunk)?, pocket: pocket(mut g, trunk)?, buttons: buttons(mut g, trunk)?, scarf: scarf(mut g, trunk)?
         belt: belt(mut g, trunk)?, buckle: buckle(mut g, trunk)?, shorts: shorts(mut g)?, straps: straps(mut g, trunk)?
@@ -121,14 +123,14 @@ pub fn Fran.build(mut g: bloodshot.Geometry3D) -> Fran fails { bloodshot.Error }
 
 priv fn face_ops() -> Vec<bloodshot.SdfOp3D> {
     let ops: Vec<bloodshot.SdfOp3D> = [.Sphere { center: CRANIUM, radius: CRANIUM_R }]
-    for s in [-1.0f32, 1.0f32] { ball(mut ops, v(s * 0.25, 0.41, 0.19), 0.33, 0.26) }
+    for s in [-1.0f32, 1.0f32] { ball(mut ops, v(s * 0.245, 0.41, 0.19), 0.32, 0.26) }
     ball(mut ops, v(0.0, 0.24, 0.25), 0.18, 0.24)
     ball(mut ops, v(0.0, 0.37, 0.4), 0.15, 0.2)
     rod(mut ops, v(0.0, -0.1, -0.02), v(0.0, 0.2, -0.02), 0.165, 0.08)
-    ball(mut ops, v(0.0, 0.485, 0.585), 0.072, 0.05)
+    rod(mut ops, v(-0.022, 0.485, 0.583), v(0.022, 0.485, 0.58), 0.064, 0.05)
     for s in [-1.0f32, 1.0f32] {
-        ops.push(.Sphere { center: v(s * 0.575, 0.5, -0.05), radius: 0.135 })
-        ops.push(.Sphere { center: v(s * 0.655, 0.51, 0.05), radius: 0.095 })
+        ops.push(.Sphere { center: v(s * 0.6, 0.5, -0.05), radius: 0.138 })
+        ops.push(.Sphere { center: v(s * 0.68, 0.51, 0.05), radius: 0.096 })
         ops.push(.SmoothSubtract { k: 0.04 })
         ops.push(.SmoothUnion { k: 0.05 })
     }
@@ -160,43 +162,35 @@ priv fn open_mouth(mut ops: Vec<bloodshot.SdfOp3D>, face: [bloodshot.SdfOp3D], l
                     last = next
                 }
             }
-            ops.push(.SmoothSubtract { k: 0.018 })
+            for s in [-1.0f32, 1.0f32] { ball(mut ops, smile_at(face, s)?, 0.0135, 0.02) }
+            ops.push(.SmoothSubtract { k: 0.022 })
         }
     }
 }
 
 /// A point of the closed mouth, from his right corner at -1 to his left one at 1.
 priv fn smile_at(face: [bloodshot.SdfOp3D], u: f32) -> bloodshot.V3 fails { bloodshot.Error } {
-    front(face, 0.17 * u, 0.3 + 0.075 * u * u)?
+    front(face, 0.19 * u, 0.295 + 0.075 * u * u)?
 }
 
 /// How far a direction from the middle of the cranium is inside the hairline. Hair grows above 0.
 priv fn scalp(d: bloodshot.V3) -> f32 {
-    d.y - (-0.12 + 0.56 * soft(0.1, 0.55, d.z) - 0.6 * soft(-0.02, -0.35, d.z))
+    d.y - (-0.12 + 0.6 * soft(0.1, 0.55, d.z) - 0.6 * soft(-0.02, -0.35, d.z))
 }
-
-priv const FRECKLES: [bloodshot.V3; 6] = [
-    bloodshot.V3 { x: 0.13, y: 0.415, z: 0.012 }, bloodshot.V3 { x: 0.19, y: 0.375, z: 0.013 }, bloodshot.V3 { x: 0.215, y: 0.43, z: 0.01 }
-    bloodshot.V3 { x: 0.275, y: 0.395, z: 0.013 }, bloodshot.V3 { x: 0.33, y: 0.435, z: 0.01 }, bloodshot.V3 { x: 0.245, y: 0.335, z: 0.01 }
-]
 
 /// `face` is the head before the mouth was carved; whatever lies under its surface is mouth.
 priv fn head_tint(p: bloodshot.V3, face: [bloodshot.SdfOp3D]) -> bloodshot.V3 fails { bloodshot.Error } {
     let side = v(p.x.abs(), p.y, p.z)
     let blush = bloodshot.V3.srgb(226u8, 112u8, 88u8)
     let tint = skin_tint()
-    tint = lerp(tint, blush, 0.62 * soft(0.2, 0.04, side.sub(v(0.33, 0.37, 0.42)).length()))
+    tint = lerp(tint, blush, 0.5 * soft(0.2, 0.04, side.sub(v(0.33, 0.37, 0.42)).length()))
     tint = lerp(tint, blush, 0.45 * soft(0.12, 0.02, p.sub(v(0.0, 0.485, 0.65)).length()))
-    tint = lerp(tint, blush, 0.6 * soft(0.13, 0.06, side.sub(v(0.62, 0.5, 0.0)).length()))
-    if p.z > 0.2 {
-        for spot in FRECKLES {
-            let off = v(side.x - spot.x, p.y - spot.y, 0.0).length()
-            tint = lerp(tint, bloodshot.V3.srgb(160u8, 88u8, 52u8), 0.75 * soft(spot.z + 0.004, spot.z - 0.004, off))
-        }
-    }
+    tint = lerp(tint, blush, 0.6 * soft(0.13, 0.06, side.sub(v(0.645, 0.5, 0.0)).length()))
     let d = p.sub(CRANIUM).unit()
-    if p.y > 0.2 && side.sub(v(0.6, 0.5, -0.03)).length() > 0.15 {
-        tint = lerp(tint, bloodshot.V3.srgb(58u8, 33u8, 24u8), soft(0.03, 0.12, scalp(d)))
+    let ear = side.x > 0.48 && p.sub(CRANIUM).length() > CRANIUM_R + 0.012
+    if p.y > 0.2 && !ear {
+        // The hair thins out towards the hairline.
+        tint = lerp(tint, bloodshot.V3.srgb(62u8, 38u8, 27u8), soft(-0.02, 0.08, scalp(d)))
     }
     if p.z > 0.2 {
         let deep = bloodshot.sdf_eval(face, p)?
@@ -210,7 +204,7 @@ priv fn head(mut g: bloodshot.Geometry3D, face: [bloodshot.SdfOp3D], lips: Lips)
     let ops = Vec.with_capacity<bloodshot.SdfOp3D>(face.len + 48)
     for op in face { ops.push(op) }
     open_mouth(mut ops, face, lips)?
-    let mesh = solid(ops.view_of(), v(-0.76, -0.14, -0.64), v(0.76, 1.26, 0.72), 0.0092)?
+    let mesh = solid(ops.view_of(), v(-0.8, -0.14, -0.64), v(0.8, 1.26, 0.72), 0.0092)?
     let paint = Vec.with_capacity<bloodshot.Paint3D>(mesh.positions.len())
     for p in mesh.positions { paint.push(bloodshot.Paint3D { tint: head_tint(p, face)?, source: p }) }
     g.painted_mesh(move mesh, paint.view_of())?
@@ -239,20 +233,24 @@ priv fn brow(mut g: bloodshot.Geometry3D, face: [bloodshot.SdfOp3D]) -> bloodsho
     let knots: Vec<bloodshot.Sweep3D> = []
     for i in 0..17 {
         let u = i.to_f32() / 16.0
-        let at = front(face, 0.095 + 0.235 * u, 0.815 + 0.045 * std.f32.sin(std.f32.PI * (0.12 + 0.7 * u)) - 0.03 * u)?
+        let at = front(face, 0.095 + 0.235 * u, 0.8 + 0.035 * std.f32.sin(std.f32.PI * (0.12 + 0.7 * u)) - 0.03 * u)?
         let full = std.f32.sqrt(std.num.max<f32>(1.0 - std.f32.pow((2.0 * u - 1.0).abs(), 5.0), 0.005))
-        knots.push(bloodshot.section3d(at, 0.031 * full * (1.0 - 0.4 * u), 0.02 * full))
+        knots.push(bloodshot.section3d(at, 0.021 * full * (1.0 - 0.4 * u), 0.015 * full))
     }
     let mesh = bloodshot.Mesh3D {}
     mesh.sweep(knots.view_of(), v(0.0, 1.0, 0.0), 20, 5)
     g.add(move mesh)
 }
 
-/// The curls under the hat's brim, or with `crown` the ones the hat hides.
+priv const FORELOCK: u64 = 32
+
+/// His short hair under the hat's brim, or with `crown` the part the hat hides.
 priv fn hair(mut g: bloodshot.Geometry3D, crown: bool) -> bloodshot.MeshId fails { bloodshot.Error } {
-    let groom = bloodshot.Groom3D { breakup: 0.15 }
+    let groom = bloodshot.Groom3D { breakup: 0.12 }
     let hat = bloodshot.Transform3D {}.pitch(HAT_TIP)
-    let total: u64 = 760
+    // Hair lies flat and grows away from the whorl, at the back of the crown.
+    let whorl = v(0.15, 0.85, -0.5).unit()
+    let total: u64 = 3400
     for i in 0..total {
         let k = i.to_f32()
         let y = 1.0 - 2.0 * (k + 0.5) / total.to_f32()
@@ -260,18 +258,29 @@ priv fn hair(mut g: bloodshot.Geometry3D, crown: bool) -> bloodshot.MeshId fails
         let flat = std.f32.sqrt(1.0 - y * y)
         let d = v(flat * std.f32.sin(a), y, flat * std.f32.cos(a))
         let root = CRANIUM.add(d.mul(CRANIUM_R - 0.01))
-        if scalp(d) < 0.0 || v(root.x.abs(), root.y, root.z).sub(v(0.58, 0.5, -0.03)).length() < 0.17 { continue }
-        // The fringe shows below the brim, swept to both sides of the forehead.
+        if scalp(d) < 0.0 || v(root.x.abs(), root.y, root.z).sub(v(0.6, 0.5, -0.03)).length() < 0.16 { continue }
         let fringe = soft(0.15, 0.45, d.z)
-        if (root.sub(HAT_AT).dot(hat.y) > -0.06 + 0.06 * fringe) != crown { continue }
-        let stray = v(hash(k + 3.0) - 0.5, 0.5 * hash(k + 5.0) - 0.25, hash(k + 9.0) - 0.5)
-        let swept = v(if d.x < 0.06 { -1.0 } else { 1.0 }, -0.2, 0.5)
-        let nape = soft(-0.3, -0.6, d.y)
-        curl(mut groom, Curl {
-            root, dir: lerp(d.add(stray.mul(0.9)), swept, if crown { 0.0 } else { 0.8 * fringe }), pull: v(0.0, -0.8 + 0.5 * fringe, 0.0)
-            length: (0.24 + 0.1 * hash(k + 13.0)) * (1.0 - 0.45 * fringe) * (1.0 - 0.5 * nape)
-            coil: 0.036 + 0.014 * hash(k + 17.0), turns: 1.4 + 0.7 * hash(k + 21.0), width: 0.034
-            seed: 3000 + i.to_u32(), count: 90, hair: 0.0032
+        if (root.sub(HAT_AT).dot(hat.y) > -0.06 + 0.12 * fringe) != crown { continue }
+        let away = d.sub(whorl)
+        let lying = away.sub(d.mul(away.dot(d))).unit()
+        let stray = v(hash(k + 3.0) - 0.5, hash(k + 5.0) - 0.5, hash(k + 9.0) - 0.5)
+        // The front is combed towards his left, off the forehead.
+        let combed = lying.add(v(1.0 * fringe, 0.5 * fringe, 0.2 * fringe))
+        tuft(mut groom, Tuft {
+            root, dir: combed.add(d.mul(0.4)).add(stray.mul(0.35)), pull: d.mul(-0.5)
+            length: (0.09 + 0.06 * soft(0.1, 0.6, d.y)) * (0.75 + 0.5 * hash(k + 13.0)), width: 0.034
+            seed: 3000 + i.to_u32(), count: 60, hair: 0.003
+        })?
+    }
+    // A wavy forelock that falls over the forehead.
+    for i in 0..FORELOCK {
+        if crown { break }
+        let k = i.to_f32()
+        let d = v(-0.24 + 0.34 * hash(k + 31.0), 0.6 + 0.12 * hash(k + 37.0), 0.78).unit()
+        tuft(mut groom, Tuft {
+            root: CRANIUM.add(d.mul(CRANIUM_R - 0.01)), dir: v(0.9, 0.4 + 0.2 * hash(k + 41.0), 0.55), pull: v(-1.5, -2.0, -0.45)
+            length: 0.2 + 0.16 * hash(k + 43.0), width: 0.028
+            seed: 9000 + i.to_u32(), count: 80, hair: 0.003
         })?
     }
     g.groom(move groom)?
@@ -523,7 +532,7 @@ priv fn ties(mut g: bloodshot.Geometry3D) -> bloodshot.MeshId fails { bloodshot.
 
 // ── Limbs, hanging from their joint along -y ───────────────────────────────────
 
-priv fn skin_tint() -> bloodshot.V3 { bloodshot.V3.srgb(226u8, 160u8, 114u8) }
+priv fn skin_tint() -> bloodshot.V3 { bloodshot.V3.srgb(216u8, 150u8, 106u8) }
 
 priv fn sleeve(mut g: bloodshot.Geometry3D) -> bloodshot.MeshId fails { bloodshot.Error } {
     let ops: Vec<bloodshot.SdfOp3D> = [.Capsule { a: v(0.0, 0.0, 0.0), b: v(0.0, -0.1, 0.0), radius: 0.122 }]
@@ -791,7 +800,7 @@ priv fn show_head(who: Fran, mut s: bloodshot.Scene3D, head: bloodshot.Transform
             s.instance(who.tongue, head, bloodshot.Material3D { albedo: bloodshot.V3.srgb(224u8, 92u8, 92u8), roughness: 0.35, clearcoat: 0.4 })
         }
     }
-    let dark = bloodshot.V3.srgb(52u8, 30u8, 22u8)
+    let dark = bloodshot.V3.srgb(44u8, 27u8, 20u8)
     let wet = bloodshot.Material3D { albedo: white, roughness: 0.3, clearcoat: 1.0, coat_roughness: 0.075 }
     for side in [-1.0f32, 1.0f32] {
         let socket = bloodshot.Transform3D.at(v(side * EYE_AT.x, EYE_AT.y, EYE_AT.z)).scaled(1.0, 1.14, 1.0)
@@ -799,22 +808,26 @@ priv fn show_head(who: Fran, mut s: bloodshot.Scene3D, head: bloodshot.Transform
         let gaze = v(0.5 * pose.look_x + 0.08 * side, 0.4 * pose.look_y, 1.0)
         s.instance(who.eye, head.compose(socket).compose(looking(gaze, v(0.0, 0.0, 0.0), EYE_R)), wet)
         // Open, the lid faces up and back into the skull; it rolls forward to shut. Surprise opens it further.
-        let open = -2.25 - 0.16 * std.num.max<f32>(pose.brow, 0.0)
+        let open = -2.24 - 0.17 * std.num.max<f32>(pose.brow, 0.0)
         let roll = open + (-1.1 - open) * pose.lids
         let turn = bloodshot.Transform3D {}.rotated_about(v(1.0, 0.0, 0.0), roll)
         let lid = head.compose(socket).compose(turn.scaled(EYE_R, EYE_R, EYE_R))
         s.instance(who.lid, lid, skin(skin_tint().mul(0.86)))
         s.instance(who.lash, lid, bloodshot.Material3D { albedo: dark, roughness: 0.6 })
+        // The same shell from below, a little smaller so it goes under the upper lid.
+        let under = bloodshot.Transform3D {}.rotated_about(v(1.0, 0.0, 0.0), 2.4 - 0.65 * pose.squint)
+        let low = 0.985 * EYE_R
+        s.instance(who.lid, head.compose(socket).compose(under.scaled(low, low, low)), skin(skin_tint().mul(0.98)))
 
         // Brows slide over the forehead, around the middle of the skull.
         let up = bloodshot.Transform3D {}.rotated_about(v(1.0, 0.0, 0.0), -0.08 * pose.brow)
         let frown = bloodshot.Transform3D {}.rotated_about(v(0.0, 0.0, 1.0), 0.3 * std.num.max<f32>(-pose.brow, 0.0))
         let middle = v(0.21, 0.86, 0.45)
         let slide = hinged(up, CRANIUM, CRANIUM).compose(hinged(frown, middle, middle))
-        s.instance(who.brow, head.compose(bloodshot.Transform3D {}.scaled(side, 1.0, 1.0)).compose(slide), bloodshot.Material3D { albedo: dark, roughness: 0.7, fuzz_weight: 0.3 })
+        s.instance(who.brow, head.compose(bloodshot.Transform3D {}.scaled(side, 1.0, 1.0)).compose(slide), bloodshot.Material3D { albedo: bloodshot.V3.srgb(74u8, 47u8, 34u8), roughness: 0.7, fuzz_weight: 0.3 })
     }
-    let brown = pigment(bloodshot.V3.srgb(112u8, 64u8, 40u8), 0.1)
-    s.instance(who.curls, head, brown)
+    let brown = pigment(bloodshot.V3.srgb(84u8, 52u8, 36u8), 0.1)
+    s.instance(who.hair, head, brown)
     // The crown is out of sight until the hat moves.
     if pose.hat_shift.length() + pose.hat_turn.length() > 0.01 { s.instance(who.crown, head, brown) }
     let tip = bloodshot.Transform3D {}.yaw(pose.hat_turn.y).pitch(pose.hat_turn.x + HAT_TIP).rotated_about(v(0.0, 0.0, 1.0), pose.hat_turn.z)

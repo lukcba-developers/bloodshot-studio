@@ -55,7 +55,7 @@ The 3D cast is built once per film and posed on every frame:
 
 ```
 let fran = bloodshot.cast.Fran.build(mut g)?   // in film()
-fran.show(mut stage.scene3d, bloodshot.cast.FranPose { turn: 0.7, lips: bloodshot.cast.Lips.Smile })   // in draw()
+fran.show(mut stage.scene3d, bloodshot.cast.FranPose { turn: 0.7, lips: bloodshot.cast.Lips.Grin })   // in draw()
 ```
 
 `./studio beats fran_3d` shows him from every side.

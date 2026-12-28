@@ -24,18 +24,18 @@ priv fn pose_of(view: u64, t: f32) -> bloodshot.cast.FranPose {
     let calm = bloodshot.cast.FranPose { sink: breath }
     match view {
         0 => calm
-        1 => bloodshot.cast.FranPose { turn: 0.7, lips: bloodshot.cast.Lips.Smile, notebook: true, left_hand: v(0.36, 1.12, 0.4), left_shape: bloodshot.cast.Hand.Grip, ..calm }
+        1 => bloodshot.cast.FranPose { turn: 0.7, notebook: true, left_hand: v(0.36, 1.12, 0.4), left_shape: bloodshot.cast.Hand.Grip, ..calm }
         2 => bloodshot.cast.FranPose { turn: 0.5 * std.f32.PI, ..calm }
         3 => bloodshot.cast.FranPose { turn: 2.7, ..calm }
         4 => bloodshot.cast.FranPose { turn: 0.18, head_tilt: 0.06, look_x: -0.12, ..calm }
         5 => bloodshot.cast.FranPose { turn: 0.18, head_tilt: 0.06, lids: 1.0, ..calm }
         6 => bloodshot.cast.FranPose {
-            turn: -0.2, lean: 0.05, head_tilt: 0.1, brow: 0.4
+            turn: -0.2, lean: 0.05, head_tilt: 0.1, brow: 0.4, lips: bloodshot.cast.Lips.Grin
             right_hand: v(-0.62, 1.74, 0.14), right_shape: bloodshot.cast.Hand.Open, right_palm: -1.4
             ..calm
         }
         _ => bloodshot.cast.FranPose {
-            turn: 0.25, bow: -0.08, brow: 1.0, lips: bloodshot.cast.Lips.Round, look_y: 0.1
+            turn: 0.25, bow: -0.08, brow: 1.0, squint: 0.0, lips: bloodshot.cast.Lips.Round, look_y: 0.1
             left_hand: v(0.66, 1.42, 0.3), left_shape: bloodshot.cast.Hand.Open, right_hand: v(-0.66, 1.42, 0.3), right_shape: bloodshot.cast.Hand.Open
             hat_shift: v(0.3, 0.5, -0.35), hat_turn: v(-0.5, 0.0, -0.45)
             ..calm

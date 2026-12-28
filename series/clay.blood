@@ -157,18 +157,14 @@ pub fn lashes(mut g: bloodshot.Geometry3D) -> bloodshot.MeshId fails { bloodshot
 
 // ── Hair ───────────────────────────────────────────────────────────────────────
 
-/// A ringlet: a lock that winds around its own path, leaving `root` along `dir` and bending
-/// towards `pull`.
+/// A lock of straight hair that leaves `root` along `dir` and bends towards `pull`.
 @derive(Copy)
-pub struct Curl {
+pub struct Tuft {
     pub root: bloodshot.V3
     pub dir: bloodshot.V3
     pub pull: bloodshot.V3
     pub length: f32
-    /// Radius of the winding, and how many times it goes around.
-    pub coil: f32
-    pub turns: f32
-    /// Radius of the lock itself.
+    /// Radius of the lock.
     pub width: f32
     pub seed: u32
     pub count: u32
@@ -176,35 +172,20 @@ pub struct Curl {
     pub hair: f32
 }
 
-pub fn curl(mut groom: bloodshot.Groom3D, c: Curl) fails { bloodshot.Error } {
-    let steps: u64 = 20
-    let path = Vec.with_capacity<bloodshot.V3>(steps + 1)
-    let at = c.root
-    for i in 0..steps + 1 {
-        let u = i.to_f32() / steps.to_f32()
-        let dir = c.dir.add(c.pull.mul(u * 1.6)).unit()
-        let guess = if c.dir.y.abs() < 0.8 { v(0.0, 1.0, 0.0) } else { v(0.0, 0.0, 1.0) }
-        let n = guess.cross(dir).unit()
-        let b = dir.cross(n)
-        let phase = std.f32.TAU * (c.turns * u + hash(c.seed.to_f32()))
-        let reach = c.coil * soft(0.0, 0.3, u) * (1.0 - 0.35 * u)
-        path.push(at.add(n.mul(reach * std.f32.cos(phase))).add(b.mul(reach * std.f32.sin(phase))))
-        at = at.add(dir.mul(c.length / steps.to_f32()))
-    }
+pub fn tuft(mut groom: bloodshot.Groom3D, t: Tuft) fails { bloodshot.Error } {
+    let steps: u64 = 8
     let knots = Vec.with_capacity<bloodshot.HairKnot3D>(steps + 1)
+    let at = t.root
     let across = v(0.3, 0.2, 0.9)
-    let run: f32 = 0.0
     for i in 0..steps + 1 {
-        let lo = if i == 0 { 0u64 } else { i - 1 }
-        let hi = std.num.min<u64>(i + 1, steps)
-        let along = path[hi].sub(path[lo]).unit()
-        across = across.sub(along.mul(across.dot(along))).unit()
-        if i > 0 { run += path[i].sub(path[i - 1]).length() }
         let u = i.to_f32() / steps.to_f32()
-        let w = c.width * (0.8 + 0.5 * soft(0.0, 0.3, u)) * (1.0 - 0.75 * u * u * u)
-        knots.push(bloodshot.HairKnot3D { center: path[i], side_n: across.mul(w), side_b: along.cross(across).mul(w), v: run })
+        let along = t.dir.add(t.pull.mul(u)).unit()
+        across = across.sub(along.mul(across.dot(along))).unit()
+        let w = t.width * (1.0 - 0.7 * u * u)
+        knots.push(bloodshot.HairKnot3D { center: at, side_n: across.mul(w), side_b: along.cross(across).mul(w), v: u * t.length })
+        at = at.add(along.mul(t.length / steps.to_f32()))
     }
-    let guide = bloodshot.HairGuide3D { seed: c.seed, count: c.count, radius: c.hair, clump: 0.4, frizz: 0.05, taper: 0.4, trim: 0.08 }
+    let guide = bloodshot.HairGuide3D { seed: t.seed, count: t.count, radius: t.hair, clump: 0.3, frizz: 0.06, taper: 0.4, trim: 0.12 }
     groom.guide(guide, knots.view_of(), knots.view_of())?
 }
 
