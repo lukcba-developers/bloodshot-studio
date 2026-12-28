@@ -5,7 +5,7 @@ Videos written in code with [Bloodshot](https://github.com/anomalyco/bloodshot).
 ## Quick path
 
 ```sh
-./studio setup                # once: installs the Blood compiler inside engine/
+./studio setup                # once: installs the Blood compiler inside engine/ and its skill for coding agents
 ./studio new product_launch   # creates films/product_launch/
 ./studio check product_launch # verifies every frame on the CPU; expect CLEAN
 ./studio preview product_launch

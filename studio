@@ -63,6 +63,17 @@ require_free_name() {
   fi
 }
 
+# The compiler brings the `blood` skill for its own version, in a folder named after that version.
+# The link is made here instead of tracked, so it always follows the pinned compiler.
+link_blood_skill() {
+  local sha skill
+  sha="$(tr -d '[:space:]' < "$ENGINE/scripts/BLOOD_SHA")"
+  for skill in "$ENGINE"/.toolchain/blood-*-"${sha:0:9}"/bin/share/skill; do
+    [[ -f "$skill/SKILL.md" ]] || die "the compiler came without its skill; look in engine/.toolchain"
+    ln -sfn "../../${skill#"$ROOT/"}" "$ROOT/.claude/skills/blood"
+  done
+}
+
 new_film() {
   require_engine
   local name="${1:-}" from="" dir title
@@ -178,7 +189,8 @@ shift || true
 case "$command" in
   setup)
     git -C "$ROOT" submodule update --init engine
-    exec "$BLOODSHOT" setup
+    "$BLOODSHOT" setup
+    link_blood_skill
     ;;
   new) new_film "$@" ;;
   list) list_films ;;
