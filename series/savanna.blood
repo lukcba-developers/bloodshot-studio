@@ -1,0 +1,84 @@
+/// The savanna: golden grass, few trees and a lot of sun. One scene unit is 40 cm.
+namespace bloodshot.cast
+
+// ── Grass ──────────────────────────────────────────────────────────────────────
+
+/// A field of grass seen from +z: it opens like a fan, `spread` units wider for every unit away.
+@derive(Copy)
+pub struct Meadow {
+    pub locks: u64
+    pub front: f32
+    pub depth: f32
+    pub width: f32
+    pub spread: f32
+    pub height: f32 = 1.0
+    /// Nothing grows closer than `bare_x` to x = 0 between these two depths.
+    pub bare_x: f32 = 0.0
+    pub bare_back: f32 = 0.0
+    pub bare_front: f32 = 0.0
+}
+
+pub fn Meadow.build(field: Meadow, mut g: bloodshot.Geometry3D) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let groom = bloodshot.Groom3D { breakup: 0.5 }
+    for i in 0..field.locks {
+        let k = i.to_f32()
+        let far = hash(k + 0.3)
+        let z = field.front - field.depth * far * std.f32.sqrt(far)
+        let x = (hash(k * 1.7 + 9.1) - 0.5) * (field.width + field.spread * (field.front - z))
+        if x.abs() < field.bare_x && z > field.bare_back && z < field.bare_front { continue }
+        let lean = hash(k + 41.0) - 0.3
+        let near: f32 = if z > 0.0 { 0.62 } else { 1.0 }
+        comb(mut groom, Lock {
+            root: v(x, -0.02, z), dir: v(0.4 * lean, 1.0, 0.4 * (hash(k + 5.0) - 0.5)), pull: v(0.7 * lean, -0.3, 0.12)
+            length: field.height * (near * (0.35 + 0.6 * hash(k + 23.0))), width: 0.11, seed: 9000 + i.to_u32(), count: 13, hair: 0.0075, clump: 0.0, frizz: 0.12
+        })?
+    }
+    g.groom(move groom)?
+}
+
+/// Dry grass, with the sun behind it.
+pub fn straw() -> bloodshot.Material3D { pigment(bloodshot.V3.srgb(178u8, 118u8, 44u8), 0.45) }
+
+/// Leans whatever grows from y = 0 without moving its roots.
+pub fn breeze(at: bloodshot.Transform3D, t: f32, amount: f32) -> bloodshot.Transform3D {
+    let lean = amount * (std.f32.sin(t * 1.7) + 0.4 * std.f32.sin(t * 4.1 + 1.0))
+    bloodshot.Transform3D { y: at.y.add(v(lean, 0.0, 0.0)), ..at }
+}
+
+// ── Acacia ─────────────────────────────────────────────────────────────────────
+
+/// A flat-topped tree, 3 units tall before scaling.
+@derive(Copy)
+pub struct Acacia { wood: bloodshot.MeshId, leaves: bloodshot.MeshId }
+
+pub fn Acacia.build(mut g: bloodshot.Geometry3D) -> Acacia fails { bloodshot.Error } {
+    let ops: Vec<bloodshot.SdfOp3D> = [.Capsule { a: v(0.0, -0.1, 0.0), b: v(0.1, 1.5, 0.0), radius: 0.1 }]
+    rod(mut ops, v(0.1, 1.4, 0.0), v(-0.75, 2.5, 0.1), 0.06, 0.1)
+    rod(mut ops, v(0.1, 1.4, 0.0), v(0.85, 2.6, -0.1), 0.06, 0.1)
+    for i in 0..64 {
+        let k = i.to_f32()
+        let r = 2.05 * std.f32.sqrt((k + 0.5) / 64.0)
+        let a = k * 2.39996
+        let at = v(r * std.f32.cos(a), 2.72 + 0.22 * hash(k) - 0.07 * r * r, 0.75 * r * std.f32.sin(a))
+        ball(mut ops, at, 0.13 + 0.13 * hash(k + 7.0), 0.04)
+    }
+    let mesh = bloodshot.sdf_mesh(ops.view_of(), bloodshot.SdfGrid3D { min: v(-2.5, -0.3, -2.0), max: v(2.5, 3.4, 2.0), nx: 150, ny: 96, nz: 100 })?
+    let groom = bloodshot.Groom3D { breakup: 0.6 }
+    for i in 0..mesh.positions.len() {
+        let p = mesh.positions[i]
+        let k = i.to_f32()
+        if p.y < 2.35 || hash(k) > 0.09 { continue }
+        let stray = v(hash(k + 1.0) - 0.5, hash(k + 2.0) - 0.4, hash(k + 3.0) - 0.5)
+        comb(mut groom, Lock {
+            root: p, dir: mesh.normals[i].unit().add(stray.mul(1.6)), pull: v(0.0, 0.1, 0.0), length: 0.12 + 0.16 * hash(k + 4.0)
+            width: 0.075, seed: i.to_u32(), count: 7, hair: 0.012, clump: 0.0, frizz: 0.1
+        })?
+    }
+    Acacia { wood: g.add(move mesh), leaves: g.groom(move groom)? }
+}
+
+/// Draws a tree at `at`. Only the leaves feel the breeze.
+pub fn Acacia.show(tree: Acacia, mut s: bloodshot.Scene3D, at: bloodshot.Transform3D, t: f32) {
+    s.instance(tree.wood, at, bloodshot.Material3D { albedo: bloodshot.V3.srgb(74u8, 62u8, 34u8), roughness: 0.9 })
+    s.instance(tree.leaves, breeze(at, t * 0.6, 0.008), pigment(bloodshot.V3.srgb(98u8, 108u8, 40u8), 0.45))
+}

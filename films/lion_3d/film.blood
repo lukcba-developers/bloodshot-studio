@@ -50,53 +50,6 @@ priv fn sunset(mut g: bloodshot.Geometry3D) -> bloodshot.Map3D fails { bloodshot
     sky.upload_env_hdr(mut g)?
 }
 
-priv fn grass(mut g: bloodshot.Geometry3D) -> bloodshot.MeshId fails { bloodshot.Error } {
-    let groom = bloodshot.Groom3D { breakup: 0.5 }
-    for i in 0..3600 {
-        let k = i.to_f32()
-        let far = bloodshot.cast.hash(k + 0.3)
-        let z = 4.6 - 20.0 * far * std.f32.sqrt(far)
-        let x = (bloodshot.cast.hash(k * 1.7 + 9.1) - 0.5) * (6.0 + 0.75 * (4.6 - z))
-        // Keep the lion's paws clear.
-        if x.abs() < 1.5 && z > -1.4 && z < 3.4 { continue }
-        let lean = bloodshot.cast.hash(k + 41.0) - 0.3
-        let near: f32 = if z > 0.0 { 0.62 } else { 1.0 }
-        bloodshot.cast.comb(mut groom, bloodshot.cast.Lock {
-            root: v(x, -0.02, z), dir: v(0.4 * lean, 1.0, 0.4 * (bloodshot.cast.hash(k + 5.0) - 0.5)), pull: v(0.7 * lean, -0.3, 0.12)
-            length: near * (0.35 + 0.6 * bloodshot.cast.hash(k + 23.0)), width: 0.11, seed: 9000 + i.to_u32(), count: 13, hair: 0.0075, clump: 0.0, frizz: 0.12
-        })?
-    }
-    g.groom(move groom)?
-}
-
-priv struct Tree { wood: bloodshot.MeshId, leaves: bloodshot.MeshId }
-
-priv fn acacia(mut g: bloodshot.Geometry3D) -> Tree fails { bloodshot.Error } {
-    let ops: Vec<bloodshot.SdfOp3D> = [.Capsule { a: v(0.0, -0.1, 0.0), b: v(0.1, 1.5, 0.0), radius: 0.1 }]
-    bloodshot.cast.rod(mut ops, v(0.1, 1.4, 0.0), v(-0.75, 2.5, 0.1), 0.06, 0.1)
-    bloodshot.cast.rod(mut ops, v(0.1, 1.4, 0.0), v(0.85, 2.6, -0.1), 0.06, 0.1)
-    for i in 0..64 {
-        let k = i.to_f32()
-        let r = 2.05 * std.f32.sqrt((k + 0.5) / 64.0)
-        let a = k * 2.39996
-        let at = v(r * std.f32.cos(a), 2.72 + 0.22 * bloodshot.cast.hash(k) - 0.07 * r * r, 0.75 * r * std.f32.sin(a))
-        bloodshot.cast.ball(mut ops, at, 0.13 + 0.13 * bloodshot.cast.hash(k + 7.0), 0.04)
-    }
-    let mesh = bloodshot.sdf_mesh(ops.view_of(), bloodshot.SdfGrid3D { min: v(-2.5, -0.3, -2.0), max: v(2.5, 3.4, 2.0), nx: 150, ny: 96, nz: 100 })?
-    let groom = bloodshot.Groom3D { breakup: 0.6 }
-    for i in 0..mesh.positions.len() {
-        let p = mesh.positions[i]
-        let k = i.to_f32()
-        if p.y < 2.35 || bloodshot.cast.hash(k) > 0.09 { continue }
-        let stray = v(bloodshot.cast.hash(k + 1.0) - 0.5, bloodshot.cast.hash(k + 2.0) - 0.4, bloodshot.cast.hash(k + 3.0) - 0.5)
-        bloodshot.cast.comb(mut groom, bloodshot.cast.Lock {
-            root: p, dir: mesh.normals[i].unit().add(stray.mul(1.6)), pull: v(0.0, 0.1, 0.0), length: 0.12 + 0.16 * bloodshot.cast.hash(k + 4.0)
-            width: 0.075, seed: i.to_u32(), count: 7, hair: 0.012, clump: 0.0, frizz: 0.1
-        })?
-    }
-    Tree { wood: g.add(move mesh), leaves: g.groom(move groom)? }
-}
-
 // ── Acting ─────────────────────────────────────────────────────────────────────
 
 /// Slower than a boy's blink: he is a big animal.
@@ -132,12 +85,6 @@ priv fn pose_at(t: f32) -> bloodshot.cast.LionPose {
     }
 }
 
-/// A breeze: leans whatever grows from y = 0 without moving its roots.
-priv fn breeze(at: bloodshot.Transform3D, t: f32, amount: f32) -> bloodshot.Transform3D {
-    let lean = amount * (std.f32.sin(t * 1.7) + 0.4 * std.f32.sin(t * 4.1 + 1.0))
-    bloodshot.Transform3D { y: at.y.add(v(lean, 0.0, 0.0)), ..at }
-}
-
 priv fn firefly(t: f32) -> bloodshot.V3 {
     let near = bloodshot.cast.soft(0.1, 1.5, t)
     let away = bloodshot.cast.soft(2.1, 3.6, t)
@@ -149,7 +96,7 @@ priv fn firefly(t: f32) -> bloodshot.V3 {
 @derive(Copy)
 priv struct Set {
     lion: bloodshot.cast.Lion, sky: bloodshot.Map3D
-    grass: bloodshot.MeshId, wood: bloodshot.MeshId, leaves: bloodshot.MeshId, ground: bloodshot.MeshId, card: bloodshot.MeshId
+    grass: bloodshot.MeshId, acacia: bloodshot.cast.Acacia, ground: bloodshot.MeshId, card: bloodshot.MeshId
 }
 
 priv fn expose(set: Set, mut s: bloodshot.Scene3D, t: f32, shutter: f32) {
@@ -172,19 +119,14 @@ priv fn expose(set: Set, mut s: bloodshot.Scene3D, t: f32, shutter: f32) {
     let lag = bloodshot.cast.MANE_LAG_S
     set.lion.show(mut s, pose_at(t), [pose_at(t - lag[0]), pose_at(t - lag[1])])
 
-    s.instance(set.grass, breeze(still, t, 0.07 + roar * (0.1 + 0.05 * std.f32.sin(t * 29.0))), bloodshot.cast.pigment(bloodshot.V3.srgb(178u8, 118u8, 44u8), 0.45))
+    s.instance(set.grass, bloodshot.cast.breeze(still, t, 0.07 + roar * (0.1 + 0.05 * std.f32.sin(t * 29.0))), bloodshot.cast.straw())
     s.instance(set.ground, bloodshot.Transform3D.at(v(0.0, -0.1, 0.0)), bloodshot.Material3D { albedo: bloodshot.V3.srgb(150u8, 98u8, 46u8), roughness: 0.95 })
-    let bark = bloodshot.Material3D { albedo: bloodshot.V3.srgb(74u8, 62u8, 34u8), roughness: 0.9 }
-    let leaf = bloodshot.cast.pigment(bloodshot.V3.srgb(98u8, 108u8, 40u8), 0.45)
     let trees = [
         bloodshot.Transform3D.at(v(-6.4, 0.0, -15.0)).scaled(1.5, 1.5, 1.5)
         bloodshot.Transform3D.at(v(6.8, 0.0, -24.0)).yaw(1.2).scaled(1.6, 1.5, 1.6)
         bloodshot.Transform3D.at(v(-1.5, 0.0, -44.0)).yaw(2.1).scaled(1.8, 1.7, 1.8)
     ]
-    for at in trees {
-        s.instance(set.wood, at, bark)
-        s.instance(set.leaves, breeze(at, t * 0.6, 0.008), leaf)
-    }
+    for at in trees { set.acacia.show(mut s, at, t) }
 
     // Dust in the light. Out of focus it turns into soft discs.
     let dust = bloodshot.SphereCloud3D {}
@@ -222,10 +164,9 @@ impl bloodshot.Painter for Set {
 
 priv fn film() -> bloodshot.Scene<Set> fails { bloodshot.Error } {
     let g = bloodshot.Geometry3D {}
-    let tree = acacia(mut g)?
     let set = Set {
         lion: bloodshot.cast.Lion.build(mut g)?, sky: sunset(mut g)?
-        grass: grass(mut g)?, wood: tree.wood, leaves: tree.leaves
+        grass: bloodshot.cast.Meadow { locks: 3600, front: 4.6, depth: 20.0, width: 6.0, spread: 0.75, bare_x: 1.5, bare_back: -1.4, bare_front: 3.4 }.build(mut g)?, acacia: bloodshot.cast.Acacia.build(mut g)?
         ground: g.add(bloodshot.Mesh3D.slab(v(160.0, 0.2, 160.0), 0.0)), card: g.add(bloodshot.Mesh3D.panel())
     }
     let seq = bloodshot.Seq.new()
