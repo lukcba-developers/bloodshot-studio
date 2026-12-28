@@ -82,3 +82,106 @@ pub fn Acacia.show(tree: Acacia, mut s: bloodshot.Scene3D, at: bloodshot.Transfo
     s.instance(tree.wood, at, bloodshot.Material3D { albedo: bloodshot.V3.srgb(74u8, 62u8, 34u8), roughness: 0.9 })
     s.instance(tree.leaves, breeze(at, t * 0.6, 0.008), pigment(bloodshot.V3.srgb(98u8, 108u8, 40u8), 0.45))
 }
+
+// ── Set ────────────────────────────────────────────────────────────────────────
+
+/// Where the sun stands in the daytime sky. The camera looks along -z, so it shines from behind.
+priv const NOON: bloodshot.V3 = bloodshot.V3 { x: 0.34, y: 0.36, z: -0.87 }
+
+/// Blue sky with fair weather clouds over low hills. The sun's disk is only a glow here: `light`
+/// adds the beam.
+priv fn day_sky(mut g: bloodshot.Geometry3D) -> bloodshot.Map3D fails { bloodshot.Error } {
+    let w: u32 = 2048
+    let h: u32 = 1024
+    let sky = bloodshot.Color2D.zeros(w, h)
+    let sun = NOON.unit()
+    for y in 0..h {
+        let up = std.f32.PI * (0.5 - (y.to_f32() + 0.5) / h.to_f32())
+        for x in 0..w {
+            let turn = std.f32.TAU * ((x.to_f32() + 0.5) / w.to_f32() - 0.5)
+            let d = v(std.f32.sin(turn) * std.f32.cos(up), std.f32.sin(up), std.f32.cos(turn) * std.f32.cos(up))
+            let near = std.f32.acos(std.num.clamp<f32>(d.dot(sun), -1.0, 1.0))
+            let light = lerp(v(1.0, 0.86, 0.62), v(0.34, 0.62, 0.95), soft(-0.02, 0.3, up))
+            light = lerp(light, v(0.1, 0.27, 0.68), soft(0.2, 1.2, up))
+            // Clouds are flat below and puffy above, and get smaller towards the horizon.
+            let high = std.num.max<f32>(d.y, 0.03)
+            let puff = 0.55 * noise(d.x / high * 0.9 + 9.0, 3.0, d.z / high * 1.6) + 0.3 * noise(d.x / high * 2.3, 7.0, d.z / high * 4.0) + 0.15 * noise(d.x * 34.0 + 40.0, up * 60.0, d.z * 34.0 + 40.0)
+            let cloud = soft(0.54, 0.7, puff) * soft(0.05, 0.16, up)
+            light = lerp(light, lerp(v(0.95, 0.92, 0.95), v(1.7, 1.55, 1.3), std.f32.exp(-near * 1.2)), 0.85 * cloud)
+            light = light.add(v(1.5, 1.15, 0.6).mul(std.f32.exp(-near * 5.0))).add(v(9.0, 7.6, 5.0).mul(std.f32.exp(-near * 26.0)))
+            for (tall, rough, tint) in [(0.075f32, 3.0f32, v(0.44, 0.56, 0.72)), (0.04f32, 6.0f32, v(0.56, 0.52, 0.42))] {
+                // Read from the direction, not from `turn`, which jumps right behind the set.
+                let ridge = tall * (0.25 + noise(d.x * rough + 9.0, tall * 90.0, d.z * rough + 9.0)) + 0.006 * noise(d.x * 31.0 + 40.0, tall * 50.0, d.z * 31.0 + 40.0)
+                light = lerp(light, tint, soft(ridge + 0.004, ridge - 0.004, up))
+            }
+            light = lerp(light, v(0.62, 0.4, 0.17), soft(0.004, -0.02, up))
+            sky.set(x, y, bloodshot.Rgba2D { r: light.x, g: light.y, b: light.z, a: 1.0 })
+        }
+    }
+    sky.upload_env_hdr(mut g)?
+}
+
+/// Where a big animal can lie on top of the pride's rock.
+pub const ROCK_TOP: bloodshot.V3 = bloodshot.V3 { x: -7.4, y: 2.62, z: -9.0 }
+
+/// Rounded granite boulders with a flat top, like the ones lions rest on.
+priv fn pride_rock(mut g: bloodshot.Geometry3D) -> bloodshot.MeshId fails { bloodshot.Error } {
+    let ops: Vec<bloodshot.SdfOp3D> = [
+        .Box { center: v(0.0, 1.05, 0.0), half: v(1.25, 0.85, 0.95), radius: 0.7 }
+        .Box { center: v(-2.5, 0.55, 0.3), half: v(0.8, 0.5, 0.7), radius: 0.75 }
+        .SmoothUnion { k: 0.1 }
+        .Box { center: v(2.45, 0.75, -0.3), half: v(0.7, 0.6, 0.6), radius: 0.7 }
+        .SmoothUnion { k: 0.1 }
+    ]
+    let stones = [
+        (v(1.3, 0.25, 1.75), 0.95f32), (v(-1.1, 0.05, 1.8), 0.7f32), (v(4.2, 0.1, 0.2), 0.85f32), (v(-4.4, 0.0, 1.0), 0.6f32), (v(3.1, -0.1, 1.5), 0.55f32)
+    ]
+    for (at, r) in stones { ball(mut ops, at, r, 0.12) }
+    let mesh = solid(ops.view_of(), v(-5.2, -0.6, -2.6), v(5.6, 3.1, 3.2), 0.06)?
+    crumple(mut mesh, 0.2, v(1.3, 1.0, 1.3))
+    crumple(mut mesh, 0.045, v(0.34, 0.2, 0.34))
+    let paint: Vec<bloodshot.Paint3D> = []
+    for p in mesh.positions {
+        // Sun-bleached above, with darker weathered patches and earth at the foot.
+        let worn = 0.6 * noise(p.x * 1.4, p.y * 1.1, p.z * 1.4 + 6.0) + 0.4 * noise(p.x * 6.0, p.y * 3.0, p.z * 6.0)
+        let tint = lerp(bloodshot.V3.srgb(196u8, 158u8, 122u8), bloodshot.V3.srgb(170u8, 132u8, 102u8), soft(0.45, 0.7, worn))
+        tint = lerp(bloodshot.V3.srgb(150u8, 100u8, 58u8), tint, soft(-0.1, 0.9, p.y))
+        paint.push(bloodshot.Paint3D { tint, source: p })
+    }
+    g.painted_mesh(move mesh, paint.view_of())?
+}
+
+@derive(Copy)
+pub struct Savanna { sky: bloodshot.Map3D, grass: bloodshot.MeshId, ground: bloodshot.MeshId, rock: bloodshot.MeshId, tree: Acacia, card: bloodshot.MeshId }
+
+pub fn Savanna.build(mut g: bloodshot.Geometry3D) -> Savanna fails { bloodshot.Error } {
+    Savanna {
+        sky: day_sky(mut g)?
+        grass: Meadow { locks: 21000, front: 6.0, depth: 70.0, width: 15.0, spread: 1.6, height: 1.2, bare_x: 1.1, bare_back: 0.6, bare_front: 2.6 }.build(mut g)?
+        ground: g.add(bloodshot.Mesh3D.slab(v(400.0, 0.2, 400.0), 0.0)), rock: pride_rock(mut g)?
+        tree: Acacia.build(mut g)?, card: g.add(bloodshot.Mesh3D.panel())
+    }
+}
+
+/// Sky and air for `Trace3D`.
+pub fn Savanna.dome(set: Savanna) -> bloodshot.Environment3D { bloodshot.Environment3D { image: set.sky, linear_filter: true, strength: 0.8 } }
+
+/// Draws the plain at `t` seconds. `wind` is how far the grass leans, 0.07 on a calm day.
+pub fn Savanna.show(set: Savanna, mut s: bloodshot.Scene3D, t: f32, wind: f32) {
+    s.instance(set.ground, bloodshot.Transform3D.at(v(0.0, -0.1, 0.0)), bloodshot.Material3D { albedo: bloodshot.V3.srgb(196u8, 148u8, 66u8), roughness: 0.95 })
+    s.instance(set.grass, breeze(bloodshot.Transform3D {}, t, wind), pigment(bloodshot.V3.srgb(238u8, 200u8, 104u8), 0.45))
+    s.instance(set.rock, bloodshot.Transform3D.at(v(ROCK_TOP.x, 0.0, ROCK_TOP.z)), bloodshot.Material3D { roughness: 0.9, albedo: v(1.0, 1.0, 1.0) })
+    let trees = [
+        bloodshot.Transform3D.at(v(9.0, 0.0, -13.0)).yaw(0.3).scaled(2.5, 2.5, 2.5)
+        bloodshot.Transform3D.at(v(-19.0, 0.0, -38.0)).yaw(1.2).scaled(2.4, 2.3, 2.4)
+        bloodshot.Transform3D.at(v(3.0, 0.0, -56.0)).yaw(2.1).scaled(2.6, 2.4, 2.6)
+        bloodshot.Transform3D.at(v(34.0, 0.0, -62.0)).yaw(0.8).scaled(2.8, 2.7, 2.8)
+    ]
+    for at in trees { set.tree.show(mut s, at, t) }
+}
+
+/// The sun from behind, and the light that a bright plain throws back on whoever faces the camera.
+pub fn Savanna.light(set: Savanna, mut s: bloodshot.Scene3D) {
+    s.directional(set.card, NOON.unit().mul(-1.0), 1.0, v(8.6, 6.9, 4.4))
+    s.directional(set.card, v(0.45, -0.55, -0.8).unit(), 12.0, v(3.0, 2.6, 2.1))
+}
