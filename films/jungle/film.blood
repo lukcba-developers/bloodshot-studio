@@ -9,14 +9,14 @@ priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
 // Seconds from the start.
 priv const STEPS_PER_S: f32 = 3.2
 /// He looks up into the trees, and then down at the ground.
-priv const UP: f32 = 4.5
-priv const DOWN: f32 = 5.8
+priv const UP: f32 = 2.6
+priv const DOWN: f32 = 3.9
 /// He looks behind the frog, and the frog has had enough.
-priv const FROG: f32 = 7.2
-priv const HMPH: f32 = 8.9
+priv const FROG: f32 = 5.3
+priv const HMPH: f32 = 7.0
 /// The leaves close. The savanna film starts behind the same leaves.
-priv const SHUT: f32 = 11.2
-priv const END: f32 = 12.2
+priv const SHUT: f32 = 9.3
+priv const END: f32 = 10.3
 
 // ── Acting ─────────────────────────────────────────────────────────────────────
 
@@ -36,7 +36,7 @@ priv const MARK: bloodshot.V3 = bloodshot.V3 { x: -0.2, y: 0.0, z: 2.4 }
 priv const STONE: bloodshot.V3 = bloodshot.V3 { x: 1.55, y: 0.25, z: 2.7 }
 
 priv fn fran_at(t: f32) -> bloodshot.cast.FranPose {
-    let walk = bloodshot.cast.Walk { steps: 13, stride: 0.5 }
+    let walk = bloodshot.cast.Walk { steps: 7, stride: 0.5 }
     let base = walk.pose(MARK.sub(v(0.0, 0.0, walk.way(100.0))), 0.0, t * STEPS_PER_S)
     // One weight per idea. Each starts when the one before it lets go.
     let up = bloodshot.cast.arrive(t, UP, 0.45) - bloodshot.cast.arrive(t, DOWN - 0.05, 0.35)
@@ -47,12 +47,14 @@ priv fn fran_at(t: f32) -> bloodshot.cast.FranPose {
     let search = std.f32.sin((t - UP) * 4.6) * up + std.f32.sin((t - DOWN) * 5.0) * down
     bloodshot.cast.FranPose {
         sink: base.sink + 0.12 * down + 0.05 * peek - 0.05 * up + breath
-        bow: base.bow + 0.4 * down + 0.16 * peek - 0.1 * up, lean: base.lean + 0.2 * peek - 0.03 * sorry, twist: base.twist + 0.3 * peek
-        head_yaw: base.head_yaw + 0.3 * search + 0.42 * peek + 0.12 * sorry, head_nod: base.head_nod - 0.34 * up + 0.16 * down + 0.08 * peek
+        bow: base.bow + 0.26 * down + 0.16 * peek - 0.1 * up, lean: base.lean + 0.2 * peek - 0.03 * sorry, twist: base.twist + 0.3 * peek
+        head_yaw: base.head_yaw + 0.3 * search + 0.42 * peek + 0.12 * sorry, head_nod: base.head_nod - 0.34 * up - 0.06 * down + 0.08 * peek
         head_tilt: 0.12 * peek - 0.12 * sorry
-        look_x: 0.35 * search + 0.45 * peek + 0.4 * sorry, look_y: 0.45 * up - 0.45 * down - 0.3 * peek
-        lids: blinks(t, [1.5, 3.2, UP - 0.08, DOWN - 0.08, FROG - 0.1, HMPH + 0.3, 10.4])
+        look_x: 0.35 * search + 0.45 * peek + 0.4 * sorry, look_y: 0.45 * up - 0.9 * down - 0.3 * peek
+        lids: blinks(t, [1.2, UP - 0.08, DOWN - 0.08, FROG - 0.1, HMPH + 0.3, 8.5])
         brow: 0.6 * up - 0.3 * down + 0.4 * peek + 0.7 * sorry, squint: 0.6 - 0.4 * up
+        // The brim goes back, or it would hide his face.
+        hat_turn: v(-0.24 * down, 0.0, 0.0)
         // The mouth changes behind a blink.
         lips: if t > UP && t < DOWN { bloodshot.cast.Lips.Round } else if t > HMPH + 0.36 { bloodshot.cast.Lips.Grin } else { bloodshot.cast.Lips.Smile }
         left_hand: mix3(base.left_hand, v(0.5, 0.84, 0.3), down)
@@ -68,7 +70,7 @@ priv fn frog_at(t: f32) -> bloodshot.cast.FrogPose {
     bloodshot.cast.FrogPose {
         at: STONE.add(v(0.0, bloodshot.cast.STONE_TOP, 0.0)), turn: -0.1 + 0.4 * cross
         look_x: -0.2 - 0.35 * wary - 0.1 * cross, look_y: 0.12 * wary
-        lids: std.num.max<f32>(0.22 - 0.1 * wary + 0.34 * cross, blinks(t, [2.4, 5.2, FROG + 0.2, HMPH - 0.06, 10.6]))
+        lids: std.num.max<f32>(0.22 - 0.1 * wary + 0.34 * cross, blinks(t, [1.7, 3.4, FROG + 0.2, HMPH - 0.06, 8.7]))
         frown: 0.3 * wary + cross
         puff: 0.12 + 0.08 * std.f32.sin(t * 5.0) * (1.0 - cross) + 0.88 * huff
         stretch: 0.02 * std.f32.sin(t * 2.5) + 0.12 * huff
@@ -95,7 +97,7 @@ priv fn expose(set: Set, mut s: bloodshot.Scene3D, t: f32) {
     set.fran.show(mut s, fran_at(t))
     set.frog.show_stone(mut s, STONE)
     set.frog.show(mut s, frog_at(t))
-    set.place.light(mut s)
+    set.place.light(mut s, open)
 }
 
 impl bloodshot.Painter for Set {

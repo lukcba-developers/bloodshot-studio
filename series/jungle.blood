@@ -214,6 +214,12 @@ pub fn Curtain.show(set: Curtain, mut s: bloodshot.Scene3D, t: f32, open: f32) {
     }
 }
 
+/// Daylight on the leaves that cover the picture, from behind the camera. It is the direction of the
+/// savanna's fill light, so the leaves look alike on both sides of the cut. `shut` goes from 0 to 1.
+priv fn curtain_light(mut s: bloodshot.Scene3D, card: bloodshot.MeshId, shut: f32) {
+    if shut > 0.0 { s.directional(card, v(0.45, -0.55, -0.8).unit(), 12.0, v(3.0, 2.6, 2.1).mul(0.6 * shut)) }
+}
+
 // ── Set ────────────────────────────────────────────────────────────────────────
 
 /// What shows between the trunks: bright green haze with soft leaves, brightest where the path ends.
@@ -323,7 +329,10 @@ pub fn Jungle.show(set: Jungle, mut s: bloodshot.Scene3D, t: f32, open: f32) {
 }
 
 /// Sun through the roof from behind, and a soft card that opens the faces on the path.
-pub fn Jungle.light(set: Jungle, mut s: bloodshot.Scene3D) {
+/// `open` is the same as for `Jungle.show`.
+pub fn Jungle.light(set: Jungle, mut s: bloodshot.Scene3D, open: f32) {
+    let shut = soft(0.2, 1.0, -open)
+    curtain_light(mut s, set.card, shut)
     s.directional(set.card, v(0.38, -1.0, 0.5).unit(), 1.2, v(34.0, 28.0, 14.0))
-    s.area_light(set.card, v(3.4, 5.4, 8.4), v(0.0, 1.8, 1.5), v(0.0, 1.0, 0.0), 3.0, 3.0, v(620.0, 570.0, 430.0))
+    s.area_light(set.card, v(3.4, 5.4, 8.4), v(0.0, 1.8, 1.5), v(0.0, 1.0, 0.0), 3.0, 3.0, v(620.0, 570.0, 430.0).mul(1.0 - shut))
 }
