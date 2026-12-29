@@ -38,33 +38,34 @@ priv fn lion_at(t: f32) -> bloodshot.cast.LionPose {
 }
 
 /// The wind of the roar carries his hat up and away from the lion until it lands on the map.
-priv const FLIGHT_S: f32 = 1.25
+priv const FLIGHT_S: f32 = 1.4
 
 priv fn fran_at(t: f32) -> bloodshot.cast.FranPose {
     let pose = body_at(t)
     if t <= HEARD { return pose }
-    let landed = bloodshot.cast.MAP_FRAN.add(v(1.45, 0.06, 0.5))
-    bloodshot.cast.FranPose { hat_loose: .Some(bloodshot.cast.Fran.throw_hat(body_at(HEARD), landed, 1.5, ui.clamp01((t - HEARD) / FLIGHT_S))), ..pose }
+    let landed = bloodshot.cast.MAP_FRAN.add(v(1.75, 0.06, 0.75))
+    bloodshot.cast.FranPose { hat_loose: .Some(bloodshot.cast.Fran.throw_hat(body_at(HEARD), landed, ui.clamp01((t - HEARD) / FLIGHT_S))), ..pose }
 }
 
 priv fn body_at(t: f32) -> bloodshot.cast.FranPose {
     let listen = bloodshot.cast.arrive(t, LISTEN, 0.5) - bloodshot.cast.arrive(t, LISTEN + 4.0, 0.4)
     let bored = bloodshot.cast.arrive(t, BORED, 0.6) - bloodshot.cast.arrive(t, HEARD - 2.2, 0.4)
     let blown = bloodshot.cast.arrive(t, HEARD, 0.22)
-    let settle = bloodshot.cast.arrive(t, HEARD + 1.5, 0.5)
-    let found = bloodshot.cast.arrive(t, HEARD + 1.6, 0.35)
+    let settle = bloodshot.cast.arrive(t, HEARD + 1.0, 0.5)
+    // He turns to the camera to tell it that he heard.
+    let found = bloodshot.cast.arrive(t, HEARD + 1.1, 0.4)
     let tap = std.num.max<f32>(std.f32.sin((t - BORED) * 9.0), 0.0) * bored
     let turn: f32 = -0.6
     bloodshot.cast.FranPose {
         at: bloodshot.cast.MAP_FRAN, turn
-        bow: 0.1 * listen - 0.2 * blown + 0.18 * settle, lean: -0.14 * listen + 0.05 * bored, twist: -0.1 * listen
+        bow: 0.1 * listen - 0.2 * blown + 0.18 * settle, lean: -0.14 * listen + 0.05 * bored, twist: -0.1 * listen + 0.4 * found
         sink: 0.006 * std.f32.sin(t * 2.6) + 0.05 * bored + 0.06 * blown - 0.05 * settle
-        head_yaw: -0.25 + 0.2 * std.f32.sin(t * 0.9) * (1.0 - blown) * (1.0 - listen) + 0.3 * listen + 0.5 * found
+        head_yaw: -0.25 + 0.2 * std.f32.sin(t * 0.9) * (1.0 - blown) * (1.0 - listen) + 0.3 * listen + 0.75 * found
         head_nod: 0.12 * bored - 0.18 * blown + 0.16 * settle, head_tilt: -0.16 * listen + 0.14 * bored + 0.08 * found
         look_x: 0.3 * std.f32.sin(t * 0.9 + 0.4) * (1.0 - listen) * (1.0 - blown) - 0.4 * listen, look_y: 0.35 * bored * (1.0 - blown)
-        lids: std.num.max<f32>(0.3 * bored * (1.0 - blown), blinks(t, [0.9, 3.0, 5.6, LISTEN - 0.05, 11.6, BORED - 0.05, 17.2, 20.3, HEARD + 1.55]))
+        lids: std.num.max<f32>(0.3 * bored * (1.0 - blown), blinks(t, [0.9, 3.0, 5.6, LISTEN - 0.05, 11.6, BORED - 0.05, 17.2, 20.3, HEARD + 1.05]))
         brow: 0.5 * listen - 0.2 * bored + blown, squint: 0.6 * (1.0 - blown + settle)
-        lips: if t < HEARD { bloodshot.cast.Lips.Smile } else if t < HEARD + 1.62 { bloodshot.cast.Lips.Round } else { bloodshot.cast.Lips.Grin }
+        lips: if t < HEARD { bloodshot.cast.Lips.Smile } else if t < HEARD + 1.12 { bloodshot.cast.Lips.Round } else { bloodshot.cast.Lips.Grin }
         // A hand behind his ear, then both hands fly up, then one points at what he heard.
         right_hand: mix3(mix3(v(-0.45, 0.9, 0.12), v(-0.62, 2.02, 0.16), listen), v(-0.7, 1.7, 0.3), blown)
         left_hand: mix3(v(0.45, 0.9, 0.12), v(0.7, 1.7, 0.3), blown)

@@ -22,6 +22,8 @@ priv const EYE_R: f32 = 0.2
 priv const HAT_AT: bloodshot.V3 = bloodshot.V3 { x: 0.0, y: 0.92, z: -0.08 }
 /// The hat sits tipped back, so the light reaches his face and the forelock shows.
 priv const HAT_TIP: f32 = -0.32
+/// How far a thrown hat rises above the straight line to its mark.
+priv const HAT_RISE: f32 = 2.6
 
 @derive(Copy, Eq)
 pub enum Lips { Smile, Grin, Round }
@@ -775,11 +777,11 @@ priv fn hat_on(pose: FranPose) -> bloodshot.Transform3D {
     head_of(pose).compose(bloodshot.Transform3D { origin: HAT_AT.add(pose.hat_shift), ..tip })
 }
 
-/// The hat on its way from his head, as it was in `worn`, to the point `to`, where it lies flat. It
-/// rises `high` above the straight line and turns over once. `u` goes from 0 to 1.
-pub fn Fran.throw_hat(worn: FranPose, to: bloodshot.V3, high: f32, u: f32) -> bloodshot.Transform3D {
+/// The hat on its way from his head, as it was in `worn`, to the point `to`, where it lies flat.
+/// It jumps clear of his head before it turns over, once. `u` goes from 0 to 1.
+pub fn Fran.throw_hat(worn: FranPose, to: bloodshot.V3, u: f32) -> bloodshot.Transform3D {
     let from = hat_on(worn)
-    let over = bloodshot.Transform3D {}.rotated_about(v(0.0, 0.0, 1.0), -std.f32.TAU * u)
+    let over = bloodshot.Transform3D {}.rotated_about(v(0.0, 0.0, 1.0), -std.f32.TAU * soft(0.06, 1.0, u))
     let tilt = (1.0 - u) * HAT_TIP
     let level = bloodshot.Transform3D {}.yaw(worn.turn + worn.head_yaw + worn.twist).pitch(tilt)
     // The first moments blend from exactly how he wore it.
@@ -787,7 +789,7 @@ pub fn Fran.throw_hat(worn: FranPose, to: bloodshot.V3, high: f32, u: f32) -> bl
     let w = soft(0.0, 0.2, u)
     bloodshot.Transform3D {
         x: lerp(from.x, lay.x, w).unit(), y: lerp(from.y, lay.y, w).unit(), z: lerp(from.z, lay.z, w).unit()
-        origin: lerp(from.origin, to, u).add(v(0.0, 4.0 * high * u * (1.0 - u), 0.0))
+        origin: lerp(from.origin, to, u).add(v(0.0, 4.0 * HAT_RISE * u * (1.0 - u), 0.0))
     }
 }
 
@@ -942,7 +944,22 @@ test "cast.scalp: hair covers the crown and the nape, and leaves the face clear"
 test "cast.Fran: a thrown hat leaves from his head and lands on its mark" {
     let worn = FranPose { at: v(2.0, 0.0, 1.0), turn: -0.6, head_yaw: 0.2, bow: 0.1 }
     let to = v(4.0, 0.1, 1.0)
-    assert Fran.throw_hat(worn, to, 1.0, 0.0).origin.sub(hat_on(worn).origin).length() < 0.0001
-    let down = Fran.throw_hat(worn, to, 1.0, 1.0)
+    assert Fran.throw_hat(worn, to, 0.0).origin.sub(hat_on(worn).origin).length() < 0.0001
+    let down = Fran.throw_hat(worn, to, 1.0)
     assert down.origin.sub(to).length() < 0.0001 && down.y.y > 0.999
+}
+
+test "cast.Fran: a thrown hat never passes through his head" {
+    let worn = FranPose { at: v(2.0, 0.0, 1.0), turn: -0.6, head_yaw: 0.2, bow: 0.1 }
+    let skull = head_of(worn).point(CRANIUM)
+    for i in 0..101 {
+        let hat = Fran.throw_hat(worn, v(3.5, 0.06, 1.6), i.to_f32() / 100.0)
+        // Rings on the hat, by radius and height: the crown, and the brim out to its edge.
+        for (r, y) in [(0.0f32, 0.4f32), (0.5f32, 0.25f32), (0.62f32, 0.0f32), (0.8f32, 0.0f32), (1.0f32, 0.0f32)] {
+            for k in 0..24 {
+                let a = std.f32.TAU * k.to_f32() / 24.0
+                assert hat.point(v(r * std.f32.cos(a), y, r * std.f32.sin(a))).sub(skull).length() > CRANIUM_R
+            }
+        }
+    }
 }
